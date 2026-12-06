@@ -20,6 +20,8 @@
  */
 package io.qnop.web.security.ratelimit;
 
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletRequestWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -56,6 +58,15 @@ import org.springframework.stereotype.Component;
  *       nothing to its left can be verified, so the last trusted hop reached is returned. Entries
  *       are never resolved via DNS.
  * </ol>
+ *
+ * <p>Both the connection address and the header are read from the request as the servlet container
+ * delivered it, beneath any wrapper (issue #1019). With {@code server.forward-headers-strategy:
+ * framework}, Spring's {@code ForwardedHeaderFilter} wraps the request, replaces its remote address
+ * with a forwarded value and hides the header — read through that wrapper, the trust list would be
+ * checked against an address the client chose. With {@code native}, Tomcat's {@code RemoteIpValve}
+ * rewrites the container's own request before any filter runs, so even the unwrapped request
+ * carries the address Tomcat chose — under Tomcat's {@code server.tomcat.remoteip.internal-proxies}
+ * (by default every private, loopback, CGNAT and link-local range), not under this class's list.
  *
  * <p>Several {@code X-Forwarded-For} header lines are joined in order, as RFC 7230 §3.2.2 allows.
  * Operators behind a reverse proxy MUST set {@code qnop.auth.rate-limit.trusted-proxy-cidrs} to the
@@ -96,11 +107,12 @@ public class HttpClientIpResolver {
 
   /** Returns the best-trusted client IP for the request. */
   public String resolve(HttpServletRequest request) {
-    String remoteAddr = request.getRemoteAddr();
+    HttpServletRequest original = original(request);
+    String remoteAddr = original.getRemoteAddr();
     if (trustedProxyMatchers.isEmpty() || !isTrusted(remoteAddr)) {
       return remoteAddr;
     }
-    List<String> entries = forwardedEntries(request);
+    List<String> entries = forwardedEntries(original);
     String lastTrusted = remoteAddr;
     for (int i = entries.size() - 1; i >= 0; i--) {
       Optional<String> address = parseLiteral(entries.get(i));
@@ -113,6 +125,15 @@ public class HttpClientIpResolver {
       lastTrusted = address.get();
     }
     return lastTrusted;
+  }
+
+  /** The request as the container delivered it, beneath every filter's wrapper. */
+  static HttpServletRequest original(HttpServletRequest request) {
+    ServletRequest current = request;
+    while (current instanceof ServletRequestWrapper wrapper) {
+      current = wrapper.getRequest();
+    }
+    return current instanceof HttpServletRequest http ? http : request;
   }
 
   private boolean isTrusted(String address) {
