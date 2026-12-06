@@ -146,7 +146,10 @@ public class ReviewPurgeService {
    * reports what it would destroy and changes nothing at all.
    */
   public String purgeOnce(boolean dryRun) {
-    int retentionDays = settings.getInteger(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS);
+    // Read from the database, not the snapshot (issue #1029): a purge cannot be undone, so it must
+    // see an administrator's last change even if this instance has not reloaded yet.
+    int retentionDays =
+        settings.getIntegerFresh(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS);
     if (retentionDays <= 0) {
       log.info("Review purging is disabled (review.purge_archived_after_days={}).", retentionDays);
       return "Purging is disabled (review.purge_archived_after_days=" + retentionDays + ")";

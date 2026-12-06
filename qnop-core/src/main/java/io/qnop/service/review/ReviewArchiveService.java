@@ -107,7 +107,7 @@ public class ReviewArchiveService {
    * auto-archiving. In {@code dryRun} mode it counts what it would archive but changes nothing.
    */
   public String archiveOnce(boolean dryRun) {
-    int retentionDays = settings.getInteger(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS);
+    int retentionDays = settings.getIntegerFresh(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS);
     if (retentionDays <= 0) {
       log.info("Review auto-archive is disabled (review.archive_after_days={}).", retentionDays);
       return "Auto-archiving is disabled (review.archive_after_days=" + retentionDays + ")";

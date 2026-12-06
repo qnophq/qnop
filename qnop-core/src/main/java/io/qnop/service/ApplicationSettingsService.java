@@ -84,6 +84,7 @@ public class ApplicationSettingsService {
   private final TransactionTemplate transactionTemplate;
   private final FeatureToggleProperties features;
   private final AuditEventRepository auditEvents;
+  private final ClusterCacheInvalidation invalidation;
 
   private final java.util.concurrent.atomic.AtomicReference<Map<ApplicationSettingKey, String>>
       snapshot = new java.util.concurrent.atomic.AtomicReference<>(Map.of());
@@ -95,7 +96,8 @@ public class ApplicationSettingsService {
       List<SettingsChangeListener> listeners,
       PlatformTransactionManager transactionManager,
       FeatureToggleProperties features,
-      AuditEventRepository auditEvents) {
+      AuditEventRepository auditEvents,
+      ClusterCacheInvalidation invalidation) {
     this.repository = repository;
     this.textEncryptor = textEncryptor;
     this.redactor = redactor;
@@ -103,11 +105,53 @@ public class ApplicationSettingsService {
     this.transactionTemplate = new TransactionTemplate(transactionManager);
     this.features = features;
     this.auditEvents = auditEvents;
+    this.invalidation = invalidation;
   }
 
   @PostConstruct
+  void init() {
+    reload();
+    // Changes committed by another instance (issue #1029, ADR-0067).
+    invalidation.onInvalidation(ClusterCacheInvalidation.APPLICATION_SETTINGS, this::reloadChanged);
+  }
+
   public void reload() {
     snapshot.set(buildSnapshot());
+  }
+
+  /**
+   * Rebuilds the snapshot and notifies the listeners of the keys whose effective value changed —
+   * the path for a change another instance committed. Nothing changed (this instance's own write,
+   * already applied after its commit), nothing is notified.
+   */
+  void reloadChanged() {
+    Map<ApplicationSettingKey, String> previous = snapshot.get();
+    Map<ApplicationSettingKey, String> current = buildSnapshot();
+    snapshot.set(current);
+    Set<ApplicationSettingKey> changed = EnumSet.noneOf(ApplicationSettingKey.class);
+    for (ApplicationSettingKey key : ApplicationSettingKey.values()) {
+      if (!Objects.equals(previous.get(key), current.get(key))) {
+        changed.add(key);
+      }
+    }
+    if (!changed.isEmpty()) {
+      listeners.forEach(listener -> listener.onSettingsChanged(changed));
+    }
+  }
+
+  /**
+   * The value as stored right now, read from the database rather than the snapshot. For decisions
+   * that cannot be undone — a scheduled purge deletes data — where even the bounded delay of the
+   * snapshot (ADR-0067) is not acceptable. Not for sensitive keys.
+   */
+  public int getIntegerFresh(ApplicationSettingKey key) {
+    if (key.isSensitive()) {
+      throw new IllegalArgumentException("Fresh reads are not for sensitive settings: " + key);
+    }
+    // The same resolution as the snapshot: a row's value, or the registry default without a row.
+    ApplicationSetting row = repository.findById(key.getKey()).orElse(null);
+    return parseIntSetting(
+        key.getKey(), row != null ? row.getSettingValue() : key.getDefaultValue());
   }
 
   private Map<ApplicationSettingKey, String> buildSnapshot() {
@@ -348,6 +392,8 @@ public class ApplicationSettingsService {
       audit(key, previous, entry.getValue(), actor);
     }
     if (!changed.isEmpty()) {
+      // Every other instance reloads within one poll interval of the commit (issue #1029).
+      invalidation.invalidate(ClusterCacheInvalidation.APPLICATION_SETTINGS);
       refreshAfterCommit(changed);
     }
   }

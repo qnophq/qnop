@@ -120,7 +120,7 @@ class ReviewPurgeServiceTest {
             settings,
             deletions,
             transactionManager);
-    when(settings.getInteger(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS))
+    when(settings.getIntegerFresh(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS))
         .thenReturn(180);
     // The storage layer asks again, under its lock, whether the key is referenced (issue #992).
     when(storage.deleteUnlessReferenced(anyString(), any()))
@@ -165,7 +165,8 @@ class ReviewPurgeServiceTest {
   @Test
   @DisplayName("a retention of 0 disables purging entirely — nothing is even queried")
   void retentionZeroDisablesPurging() {
-    when(settings.getInteger(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS)).thenReturn(0);
+    when(settings.getIntegerFresh(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS))
+        .thenReturn(0);
 
     service.purgeOnce(false);
 
@@ -412,7 +413,7 @@ class ReviewPurgeServiceTest {
   @Test
   @DisplayName("the cutoff is derived from the configured retention")
   void cutoffFollowsTheRetentionSetting() {
-    when(settings.getInteger(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS))
+    when(settings.getIntegerFresh(ApplicationSettingKey.REVIEW_PURGE_ARCHIVED_AFTER_DAYS))
         .thenReturn(30);
     when(documents.findByArchivedAtBefore(any(), any(Pageable.class))).thenReturn(List.of());
     Instant before = Instant.now().minus(Duration.ofDays(30));

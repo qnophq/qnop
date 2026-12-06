@@ -176,6 +176,10 @@ management:
 # placeholder below trips @ValidSecret so a deployment that forgot to set real
 # values refuses to start. CORS origins gate SPA / front-end access.
 qnop:
+  cluster:
+    # How often every instance checks whether another one changed a cached setting or OIDC
+    # provider (issue #1029, ADR-0067). A change reaches all instances within this interval.
+    invalidation-poll-interval: ${QNOP_CLUSTER_INVALIDATION_POLL_INTERVAL:PT2S}
   metrics:
     # Optional long-lived bearer token for an unattended Prometheus (issue #962, ADR-0065). It
     # opens GET /actuator/prometheus and nothing else. Blank = off; at least 32 characters.

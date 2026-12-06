@@ -21,6 +21,7 @@
 package io.qnop.service.oidc;
 
 import io.qnop.entity.OidcProvider;
+import io.qnop.service.ClusterCacheInvalidation;
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -64,24 +65,36 @@ public class DbClientRegistrationRepository
   private final io.qnop.repository.OidcProviderRepository providers;
   private final OidcSsrfPolicy ssrfPolicy;
   private final OidcDiscoveryClient discovery;
+  private final ClusterCacheInvalidation invalidation;
   private final AtomicReference<Map<String, ClientRegistration>> cache =
       new AtomicReference<>(Map.of());
 
   public DbClientRegistrationRepository(
       io.qnop.repository.OidcProviderRepository providers,
       OidcSsrfPolicy ssrfPolicy,
-      OidcDiscoveryClient discovery) {
+      OidcDiscoveryClient discovery,
+      ClusterCacheInvalidation invalidation) {
     this.providers = providers;
     this.ssrfPolicy = ssrfPolicy;
     this.discovery = discovery;
+    this.invalidation = invalidation;
   }
 
   @PostConstruct
   public void init() {
     refresh();
+    // Other instances' provider changes (issue #1029): a disabled provider or a rotated client
+    // secret must stop working everywhere, not only on the instance that saved it.
+    invalidation.onInvalidation(ClusterCacheInvalidation.OIDC_PROVIDERS, this::refresh);
   }
 
-  /** Rebuilds the cache once a provider change has committed (issue #21). */
+  /** Marks the registrations stale on every instance, in the transaction of the change. */
+  @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+  public void markProvidersChanged(OidcProvidersChangedEvent event) {
+    invalidation.invalidate(ClusterCacheInvalidation.OIDC_PROVIDERS);
+  }
+
+  /** Rebuilds this instance's cache at once after its own change has committed (issue #21). */
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onProvidersChanged(OidcProvidersChangedEvent event) {
     refresh();

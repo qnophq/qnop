@@ -32,3 +32,13 @@ The application needs operator-configurable global settings (general, upload, tr
 ## Amendment (2026-07-16, role naming)
 
 The guarding role named `SUPERADMIN` above landed as **`ADMIN`** within the global `ADMIN`/`MEMBER`/`AUDITOR` role model: there is no `SUPERADMIN` in the code, and `SecurityConfiguration` guards `/api/v1/admin/**` with `hasRole("ADMIN")`.
+
+## Amendment (2026-12-06, #1029): the snapshot follows changes made on other instances
+
+The snapshot used to be rebuilt only by the instance that wrote a change. A write now also bumps the
+`application-settings` row of `cache_version` in the same transaction, and every instance polls those
+versions (every `QNOP_CLUSTER_INVALIDATION_POLL_INTERVAL`, default two seconds, on a thread of its
+own) and rebuilds its snapshot when the version moved, notifying `SettingsChangeListener`s of the keys
+whose value actually changed. The OIDC client registrations follow the same way. Jobs whose effect
+cannot be undone read their setting from the database at run time (`getIntegerFresh`): the review
+purge, and likewise the review archive and the notification sweep. The contract is ADR-0067's.

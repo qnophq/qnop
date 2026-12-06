@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import io.qnop.entity.OidcProvider;
 import io.qnop.entity.OidcProviderType;
 import io.qnop.repository.OidcProviderRepository;
+import io.qnop.service.ClusterCacheInvalidation;
 import io.qnop.service.http.HttpClientProperties;
 import java.util.List;
 import java.util.UUID;
@@ -49,7 +50,8 @@ class DbClientRegistrationRepositoryTest {
           denyPrivate,
           new OidcDiscoveryClient(
               new OidcHttpTransport(
-                  denyPrivate, new HttpClientProperties(null, null, null, null, null, null))));
+                  denyPrivate, new HttpClientProperties(null, null, null, null, null, null))),
+          mock(ClusterCacheInvalidation.class));
 
   @Test
   @DisplayName(
