@@ -53,15 +53,21 @@ fail() {
 
 # A port-forward follows one pod, so it is reopened after every rollout.
 forward() {
-  [ -n "$PF_PID" ] && kill "$PF_PID" 2>/dev/null || true
-  kubectl -n "$NS" port-forward "service/${RELEASE}" "${LOCAL_PORT}:8080" >"$WORKDIR/pf.log" 2>&1 &
+  if [ -n "$PF_PID" ]; then
+    kill "$PF_PID" 2>/dev/null || true
+    wait "$PF_PID" 2>/dev/null || true # let the old one release the port first
+  fi
+  # IPv4 only, the address BASE_URL uses: without --address, kubectl keeps running on [::1]
+  # when 127.0.0.1 is taken, and the checks below would reach the other listener.
+  kubectl -n "$NS" port-forward --address 127.0.0.1 "service/${RELEASE}" "${LOCAL_PORT}:8080" \
+    >"$WORKDIR/pf.log" 2>&1 &
   PF_PID=$!
   # Wait for this port-forward itself: if the local port is taken, kubectl exits, and a
   # readiness check alone would pass against whatever already listens there.
   for _ in $(seq 1 30); do
     kill -0 "$PF_PID" 2>/dev/null ||
       fail "port-forward to service/${RELEASE} exited (local port ${LOCAL_PORT} taken?): $(cat "$WORKDIR/pf.log")"
-    if grep -q '^Forwarding from' "$WORKDIR/pf.log" &&
+    if grep -q '^Forwarding from 127\.0\.0\.1:' "$WORKDIR/pf.log" &&
       curl -sf -o /dev/null "${BASE_URL}/actuator/health/readiness"; then
       return 0
     fi

@@ -28,7 +28,7 @@ FIRST LOGIN — user `admin`
 
   or, while that pod runs:
 
-  kubectl -n {{ .Release.Namespace }} exec deployment/{{ $fullname }} -- sh -c 'cat /tmp/qnop-bootstrap-*/admin-password.txt 2>/dev/null || cat /tmp/qnop-admin-password.txt'
+  kubectl -n {{ .Release.Namespace }} exec deployment/{{ $fullname }} -- sh -c 'cat /tmp/qnop-bootstrap-*/admin-password.txt /tmp/qnop-admin-password.txt 2>/dev/null | grep . || { echo "No password file: it is deleted once the password has been changed (or was never written; see the log line above)." >&2; exit 1; }'
 {{- end }}
 {{- if or .Values.postgresql.enabled .Values.minio.enabled }}
 
