@@ -1,0 +1,64 @@
+{{- /* Copyright (c) 2026-present devtank42 GmbH — SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- $fullname := include "qnop.fullname" . -}}
+{{- $url := include "qnop.publicUrl" . -}}
+qnop {{ include "qnop.imageTag" . }} is starting in namespace {{ .Release.Namespace }}.
+The first start applies the database migrations and can take a minute or two:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ $fullname }}
+
+{{- if $url }}
+
+Open {{ $url }}
+{{- else }}
+
+No ingress or HTTPRoute is enabled. Reach the UI with a port-forward:
+
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ $fullname }} 8080:{{ .Values.service.port }}
+  # then open http://localhost:8080
+{{- end }}
+
+FIRST LOGIN — user `admin`
+{{- if .Values.admin.existingSecret }}
+  The password is the one in Secret {{ .Values.admin.existingSecret }} (key {{ .Values.admin.passwordKey }}).
+{{- else }}
+  A one-time password is generated on the first start. Read it from the log of the pod that
+  started first (change it at the first login):
+
+  kubectl -n {{ .Release.Namespace }} logs deployment/{{ $fullname }} | grep -A3 'qnop initial admin'
+
+  or, while that pod runs:
+
+  kubectl -n {{ .Release.Namespace }} exec deployment/{{ $fullname }} -- sh -c 'cat /tmp/qnop-bootstrap-*/admin-password.txt /tmp/qnop-admin-password.txt 2>/dev/null'
+{{- end }}
+{{- if or .Values.postgresql.enabled .Values.minio.enabled }}
+
+EVALUATION SETUP: the bundled {{ if .Values.postgresql.enabled }}PostgreSQL{{ end }}{{ if and .Values.postgresql.enabled .Values.minio.enabled }} and {{ end }}{{ if .Values.minio.enabled }}MinIO{{ end }} run as single pods
+without backups. For production use a managed or operator-run PostgreSQL and S3 — see
+examples/values-production.yaml and docs/KUBERNETES.md.
+{{- end }}
+{{- if not .Values.auth.existingSecret }}
+
+KEEP THE SECRET {{ include "qnop.authSecretName" . }}: it holds the generated JWT and encryption
+keys. It survives `helm uninstall`; losing it makes every stored secret (SMTP password, OIDC
+client secrets) unreadable. Back it up together with the database.
+{{- end }}
+{{- if and (or .Values.ingress.enabled .Values.httpRoute.enabled) (not .Values.auth.trustedProxyCidrs) }}
+
+NOTE: auth.trustedProxyCidrs is empty, so every client appears to come from the ingress
+controller and shares its login rate limits. Set it to the controller's pod CIDR.
+{{- end }}
+{{- if and .Values.ingress.enabled (not .Values.ingress.tls.enabled) }}
+
+NOTE: the ingress serves plain HTTP. The refresh cookie is Secure, so browsers keep a session
+only over HTTPS (or on localhost). Enable ingress.tls for anything beyond a quick look.
+{{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.metrics.serviceMonitor.enabled (not (ternary .Values.networkPolicy.managementFrom .Values.networkPolicy.ingressFrom (not (empty .Values.management.port)))) }}
+
+NOTE: the NetworkPolicy admits no scraper to the metrics endpoint, so Prometheus scrapes are
+dropped. List Prometheus in networkPolicy.{{ ternary "managementFrom" "ingressFrom" (not (empty .Values.management.port)) }}.
+{{- end }}
+{{- if eq .Values.image.repository "docker.io/qnophq/qnop-ce" }}
+
+DOCX: the released image has no LibreOffice, so this instance accepts PDF only. See
+docs/KUBERNETES.md, "DOCX support".
+{{- end }}

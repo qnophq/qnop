@@ -14,7 +14,9 @@
 #  - The tagged commit must be reachable from main.
 #  - Images carry BuildKit SBOM + max-mode provenance attestations and are
 #    signed keyless with cosign (Sigstore, GitHub OIDC identity of this
-#    workflow). Verify with:
+#    workflow). The Helm chart (oci://registry-1.docker.io/qnophq/qnop and
+#    oci://ghcr.io/qnophq/charts/qnop, issue #892) is signed the same way.
+#    Verify with:
 #      cosign verify ghcr.io/qnophq/qnop-ce:<version> \
 #        --certificate-identity-regexp '^https://github.com/qnophq/qnop/\.github/workflows/release\.yml@refs/tags/v' \
 #        --certificate-oidc-issuer https://token.actions.githubusercontent.com
@@ -99,6 +101,20 @@ jobs:
           unzip -l deploy/context/app.jar | grep -q 'BOOT-INF/classes/static/index.html' \
             || { echo "::error::SPA bundle missing from the boot jar"; exit 1; }
           ls -lh deploy/context/app.jar
+
+      # The Helm chart (issue #892, ADR-0066), versioned in lockstep with the image: the chart in
+      # the repository carries a placeholder version, stamped here from the tag. Linted and
+      # packaged before anything is published, so a broken chart stops the release early.
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.0
+
+      - name: Lint and package the Helm chart
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          helm lint deploy/helm/qnop --strict --set ingress.host=qnop.example.com --set image.tag="$VERSION"
+          helm package deploy/helm/qnop --version "$VERSION" --app-version "$VERSION" -d dist
 
       # Publish the Spring-free published contracts — qnop-spi and qnop-api
       # (models + endpoints) — to GitHub Packages so the private qnop-enterprise
@@ -202,6 +218,42 @@ jobs:
             cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
           fi
 
+      # Push the chart packaged above, once the image it names is published, and sign it.
+      - name: Push the Helm chart
+        id: chart
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push "dist/qnop-${VERSION}.tgz" oci://ghcr.io/qnophq/charts 2>&1 | tee dist/push.log
+          DIGEST="$(sed -n 's/^Digest: //p' dist/push.log)"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected chart digest '$DIGEST'"; exit 1; }
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the Helm chart
+        env:
+          DIGEST: ${{ steps.chart.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/qnophq/charts/qnop@${DIGEST}"
+
+      # Docker Hub carries the chart next to the image (docker.io/qnophq/qnop, an OCI
+      # repository named after the chart). Same opt-in as the image: without the Docker Hub
+      # secrets the chart stays on GHCR only. The token must be allowed to push to
+      # qnophq/qnop (docs/KUBERNETES.md, "Publishing").
+      - name: Push and sign the Helm chart on Docker Hub
+        if: steps.dockerhub.outputs.enabled == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "$DOCKERHUB_TOKEN" | helm registry login registry-1.docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
+          helm push "dist/qnop-${VERSION}.tgz" oci://registry-1.docker.io/qnophq 2>&1 | tee dist/push-dockerhub.log
+          DIGEST="$(sed -n 's/^Digest: //p' dist/push-dockerhub.log)"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected chart digest '$DIGEST'"; exit 1; }
+          cosign sign --yes "docker.io/qnophq/qnop@${DIGEST}"
+
       - name: Sync Docker Hub README
         if: steps.dockerhub.outputs.enabled == 'true'
         # Non-blocking: Docker Hub's description API is picky about access
@@ -228,11 +280,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Attach boot jar to the release
+      - name: Attach the boot jar and the chart to the release
         run: |
           TAG="$GITHUB_REF_NAME"
           VERSION="${GITHUB_REF_NAME#v}"
           cp deploy/context/app.jar "qnop-${VERSION}.jar"
-          gh release upload "$TAG" "qnop-${VERSION}.jar" --clobber
+          gh release upload "$TAG" "qnop-${VERSION}.jar" "dist/qnop-${VERSION}.tgz" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,13 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Artifact Hub repository metadata for oci://registry-1.docker.io/qnophq/qnop (issue #892).
+# Publishing it is a one-time maintainer step once the repository is registered on
+# artifacthub.io (docs/KUBERNETES.md, "Publishing"):
+#
+#   oras push registry-1.docker.io/qnophq/qnop:artifacthub.io \
+#     --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+#     artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
+#
+# Fill in the ID Artifact Hub assigns to claim verified-publisher status.
+repositoryID: ""

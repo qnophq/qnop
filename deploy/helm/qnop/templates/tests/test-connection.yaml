@@ -1,0 +1,62 @@
+{{/*
+Copyright (c) 2026-present devtank42 GmbH
+SPDX-License-Identifier: AGPL-3.0-only
+
+`helm test`: the instance is ready, serves its configuration through the Service, and runs
+the version this release installed.
+*/}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "qnop.fullname" . }}-test
+  labels:
+    {{- include "qnop.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: smoke
+      image: {{ default (include "qnop.image" .) .Values.tests.image | quote }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      env:
+        - name: BASE
+          value: {{ printf "http://%s:%v" (include "qnop.fullname" .) .Values.service.port | quote }}
+        - name: PROBE_BASE
+          value: {{ printf "http://%s%s:%v" (include "qnop.fullname" .) (ternary "-management" "" (not (empty .Values.management.port))) (default .Values.service.port .Values.management.port) | quote }}
+        - name: EXPECTED_VERSION
+          value: {{ ternary "" (include "qnop.imageTag" .) (not (empty .Values.image.digest)) | quote }}
+      command:
+        - bash
+        - -ec
+        - |
+          curl -fsS --max-time 10 "$PROBE_BASE/actuator/health/readiness" | grep -q '"UP"'
+          echo "readiness: UP"
+          config="$(curl -fsS --max-time 10 "$BASE/api/v1/config")"
+          echo "$config" | grep -q '"version"'
+          # Only a version-shaped tag names the version the server must report.
+          if [[ "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && ! echo "$config" | grep -q "\"version\":\"$EXPECTED_VERSION\""; then
+            echo "expected version $EXPECTED_VERSION in /api/v1/config, got: $config" >&2
+            exit 1
+          fi
+          echo "config: $(echo "$config" | head -c 300)"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi

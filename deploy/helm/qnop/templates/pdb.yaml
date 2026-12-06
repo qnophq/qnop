@@ -1,0 +1,18 @@
+{{/*
+Copyright (c) 2026-present devtank42 GmbH
+SPDX-License-Identifier: AGPL-3.0-only
+*/}}
+{{- if .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "qnop.fullname" . }}
+  labels:
+    {{- include "qnop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "qnop.serverSelectorLabels" . | nindent 6 }}
+{{- end }}

@@ -1,0 +1,202 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+suite: deployment
+templates:
+  - templates/deployment.yaml
+release:
+  name: qnop
+  namespace: qnop
+set:
+  image.tag: 1.3.0
+  ingress.host: qnop.example.com
+tests:
+  - it: probes the liveness and readiness groups, never the aggregate health
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value: {path: /actuator/health/liveness, port: http}
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /actuator/health/liveness, port: http}
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /actuator/health/readiness, port: http}
+
+  - it: moves the probes to the management port when one is set
+    set:
+      management.port: 8081
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: management
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_MANAGEMENT_PORT, value: "8081"}
+
+  - it: refuses a second replica until the multi-instance limits are acknowledged
+    set:
+      replicaCount: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: More than one qnop replica is not yet safe
+
+  - it: refuses the autoscaler until the multi-instance limits are acknowledged
+    set:
+      autoscaling.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: More than one qnop replica is not yet safe
+
+  - it: runs several replicas once acknowledged
+    set:
+      replicaCount: 3
+      multiInstance.acknowledged: true
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+
+  - it: rolls without dropping below the desired count
+    asserts:
+      - equal:
+          path: spec.strategy
+          value: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+
+  - it: meets the restricted Pod Security Standard
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+
+  - it: outlasts the drain window before Kubernetes kills the pod
+    set:
+      http.shutdownGraceSeconds: 40
+      preStopSleepSeconds: 5
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 60
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.exec.command
+          value: [sleep, "5"]
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_HTTP_SHUTDOWN_GRACE, value: 40s}
+
+  - it: refuses the placeholder version of a source checkout
+    set:
+      image.tag: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: names no published image
+
+  - it: pins the image by digest when given
+    set:
+      image.digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/qnophq/qnop-ce@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+  - it: points at the bundled stores by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_DB_HOST, value: qnop-postgresql}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_S3_ENDPOINT, value: "http://qnop-minio:9000"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_S3_AUTO_CREATE_BUCKET, value: "true"}
+
+  - it: wires the production example to its own Secrets and the external stores
+    values:
+      - ../examples/values-production.yaml
+    set:
+      image.tag: 1.3.0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_DB_HOST, value: postgres.example.internal}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QNOP_DB_PASSWORD
+            valueFrom: {secretKeyRef: {name: qnop-db, key: password}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QNOP_AUTH_ENCRYPTION_SALT
+            valueFrom: {secretKeyRef: {name: qnop-auth, key: encryption-salt}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QNOP_ADMIN_PASSWORD
+            valueFrom: {secretKeyRef: {name: qnop-admin, key: password}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_S3_ENDPOINT, value: ""}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_S3_PATH_STYLE_ACCESS, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_AUTH_OIDC_FRONTEND_BASE_URL, value: "https://qnop.example.com"}
+
+  - it: renders feature switches and limits as environment variables
+    set:
+      features.selfRegistration: false
+      limits.maxActiveReviews: 10
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_FEATURES_SELF_REGISTRATION, value: "false"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_LIMITS_MAX_ACTIVE_REVIEWS, value: "10"}
+
+  - it: requires a host while the ingress is enabled
+    set:
+      ingress.host: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.host is required
+
+  - it: refuses a ServiceMonitor that would need an admin token
+    set:
+      metrics.serviceMonitor.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: metrics.serviceMonitor needs management.port
+
+  - it: reads the bundled stores' credentials from named Secrets
+    set:
+      postgresql.existingSecret: pg-own
+      minio.existingSecret: minio-own
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QNOP_DB_PASSWORD
+            valueFrom: {secretKeyRef: {name: pg-own, key: password}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QNOP_S3_SECRET_KEY
+            valueFrom: {secretKeyRef: {name: minio-own, key: secret-key}}

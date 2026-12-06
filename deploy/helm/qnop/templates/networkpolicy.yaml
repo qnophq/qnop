@@ -1,0 +1,105 @@
+{{/*
+Copyright (c) 2026-present devtank42 GmbH
+SPDX-License-Identifier: AGPL-3.0-only
+
+Optional NetworkPolicies (docs/DEPLOYMENT.md, "Office converter isolation"): qnop accepts
+HTTP from the ingress controller only, and — with egress.restrict — reaches nothing but DNS,
+the bundled stores and the peers you list. The bundled stores accept qnop only.
+*/}}
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "qnop.fullname" . }}
+  labels:
+    {{- include "qnop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "qnop.serverSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if .Values.networkPolicy.egress.restrict }}
+    - Egress
+    {{- end }}
+  ingress:
+    - ports:
+        - port: http
+      from:
+        {{- with .Values.networkPolicy.ingressFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- /* The `helm test` pod of this release. */}}
+        - podSelector:
+            matchLabels:
+              {{- include "qnop.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: test
+    {{- if .Values.management.port }}
+    {{- /* The kubelet's probes are not subject to NetworkPolicy. */}}
+    - ports:
+        - port: management
+      from:
+        {{- with .Values.networkPolicy.managementFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        - podSelector:
+            matchLabels:
+              {{- include "qnop.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: test
+    {{- end }}
+  {{- if .Values.networkPolicy.egress.restrict }}
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- if .Values.postgresql.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "qnop.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: postgresql
+      ports:
+        - port: 5432
+    {{- end }}
+    {{- if .Values.minio.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "qnop.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: minio
+      ports:
+        - port: 9000
+    {{- end }}
+    {{- with .Values.networkPolicy.egress.extraTo }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- range $component, $port := dict "postgresql" 5432 "minio" 9000 }}
+{{- if (index $.Values $component).enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "qnop.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "qnop.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "qnop.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "qnop.serverSelectorLabels" $ | nindent 14 }}
+      ports:
+        - port: {{ $port }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,79 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Production starting point (docs/KUBERNETES.md): external PostgreSQL and S3, every secret
+# from a Secret you manage, TLS through cert-manager, no bundled stores.
+#
+#   helm install qnop oci://registry-1.docker.io/qnophq/qnop -n qnop -f values-production.yaml
+#
+# Create these Secrets first (names are examples):
+#   qnop-auth      jwt-secret, encryption-key (openssl rand -base64 48),
+#                  encryption-salt (openssl rand -hex 32)
+#   qnop-db        password
+#   qnop-s3        access-key, secret-key
+#   qnop-admin     password (the initial admin; >= 12 characters, see docs/DEPLOYMENT.md)
+
+auth:
+  existingSecret: qnop-auth
+  # The ingress controller's pod network, so rate limits see the real client address.
+  trustedProxyCidrs: 10.244.0.0/16
+
+admin:
+  existingSecret: qnop-admin
+
+postgresql:
+  enabled: false
+database:
+  host: postgres.example.internal
+  port: 5432
+  name: qnop
+  username: qnop
+  existingSecret: qnop-db
+
+minio:
+  enabled: false
+objectStorage:
+  # Empty for AWS S3; set your endpoint for any other S3-compatible store.
+  endpoint: ""
+  region: eu-central-1
+  bucket: qnop-documents
+  pathStyleAccess: false
+  existingSecret: qnop-s3
+
+ingress:
+  enabled: true
+  className: nginx
+  host: qnop.example.com
+  clusterIssuer: letsencrypt
+  tls:
+    enabled: true
+    secretName: qnop-tls
+
+logging:
+  format: ecs
+
+# Health and metrics on their own port, scraped by the Prometheus Operator.
+management:
+  port: 8081
+metrics:
+  serviceMonitor:
+    enabled: true
+
+podDisruptionBudget:
+  enabled: true
+
+networkPolicy:
+  enabled: true
+  # Your ingress controller's namespace (default: ingress-nginx) may reach HTTP; Prometheus the
+  # management port. Without managementFrom the ServiceMonitor's scrapes are dropped.
+  managementFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 2Gi
+  limits:
+    memory: 3Gi

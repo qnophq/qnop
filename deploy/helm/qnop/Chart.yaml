@@ -1,0 +1,38 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Kubernetes packaging for qnop (issue #892, ADR-0066).
+#
+# The chart is versioned in lockstep with qnop: release.yml stamps both `version` and
+# `appVersion` from the root VERSION file when it packages the chart. A source checkout
+# carries the placeholder below, so installing straight from the repository needs an
+# explicit image tag (the chart refuses to render otherwise).
+apiVersion: v2
+name: qnop
+description: >-
+  qnop (Qualified Notes on Papers) — document review for PDF and DOCX, Community edition.
+  One container serves the REST API and the web UI; PostgreSQL and S3-compatible object
+  storage hold the state.
+type: application
+version: 0.0.0-source
+appVersion: 0.0.0-source
+kubeVersion: '>=1.29.0-0'
+home: https://github.com/qnophq/qnop
+sources:
+  - https://github.com/qnophq/qnop/tree/main/deploy/helm/qnop
+icon: https://raw.githubusercontent.com/qnophq/qnop/main/qnop-ui/public/favicon.svg
+keywords:
+  - document-review
+  - pdf
+  - annotations
+  - review-workflow
+maintainers:
+  - name: qnop maintainers
+    url: https://github.com/qnophq
+annotations:
+  artifacthub.io/license: AGPL-3.0-only
+  artifacthub.io/links: |
+    - name: Kubernetes guide
+      url: https://github.com/qnophq/qnop/blob/main/docs/KUBERNETES.md
+    - name: Environment contract
+      url: https://github.com/qnophq/qnop/blob/main/docs/DEPLOYMENT.md

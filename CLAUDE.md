@@ -36,7 +36,7 @@ The Spring Boot server **boots and runs** (PostgreSQL + Liquibase + JPA, ADR-002
 
 The REST contract is OpenAPI-first (ADR-0021); the `qnop-ui` SPA consumes the generated client; `GET /api/v1/config` exposes the running edition.
 
-**Genuinely still pending (do not assume they exist):** enterprise runtime extensions and their packaging (ADR-0039), Redis/search (ADR-0013). Markdown ingest is no longer Community work — it moved to the enterprise repository (ADR-0010 amendment). `docker-compose.yml` provides local Postgres (+ MinIO) for `bootRun`; the test suite spins up its own Postgres **and MinIO** via **Testcontainers** (Docker required).
+**Genuinely still pending (do not assume they exist):** enterprise runtime extensions and their packaging (ADR-0039), Redis/search (ADR-0013). Markdown ingest is no longer Community work — it moved to the enterprise repository (ADR-0010 amendment). Kubernetes installs via the Helm chart in `deploy/helm/qnop` (ADR-0066, `docs/KUBERNETES.md`; single replica until #891). `docker-compose.yml` provides local Postgres (+ MinIO) for `bootRun`; the test suite spins up its own Postgres **and MinIO** via **Testcontainers** (Docker required).
 
 ## Stack
 
