@@ -641,6 +641,9 @@
         },
         "resources": {
           "type": "object"
+        },
+        "existingSecret": {
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -692,6 +695,9 @@
         },
         "resources": {
           "type": "object"
+        },
+        "existingSecret": {
+          "type": "string"
         }
       },
       "additionalProperties": false

@@ -100,7 +100,7 @@ placeholder appVersion `0.0.0-source`, which names no published image.
 
 {{- define "qnop.dbSecretName" -}}
 {{- if .Values.postgresql.enabled }}
-{{- printf "%s-postgresql" (include "qnop.fullname" .) }}
+{{- default (printf "%s-postgresql" (include "qnop.fullname" .)) .Values.postgresql.existingSecret }}
 {{- else if .Values.database.existingSecret }}
 {{- .Values.database.existingSecret }}
 {{- else }}
@@ -114,7 +114,7 @@ placeholder appVersion `0.0.0-source`, which names no published image.
 
 {{- define "qnop.s3SecretName" -}}
 {{- if .Values.minio.enabled }}
-{{- printf "%s-minio" (include "qnop.fullname" .) }}
+{{- default (printf "%s-minio" (include "qnop.fullname" .)) .Values.minio.existingSecret }}
 {{- else if .Values.objectStorage.existingSecret }}
 {{- .Values.objectStorage.existingSecret }}
 {{- else }}
@@ -131,17 +131,19 @@ placeholder appVersion `0.0.0-source`, which names no published image.
 {{- end }}
 
 {{/*
-A value that must survive upgrades: the one already stored in the Secret, else the given
-value, else a fresh random one. `lookup` sees nothing during `helm template` or a client-side
-dry run, so those render a fresh value; a real install or upgrade reads the live Secret.
+A value that must survive upgrades: the value given in values.yaml wins (setting it is how an
+operator rotates it); else the one already stored in the Secret; else a fresh random one.
+`lookup` needs a live cluster: under `helm template` — and so under Argo CD, which renders that
+way — or a client-side dry run it sees nothing, and an empty value would be generated anew on
+every render. Such installs must name existing Secrets (docs/KUBERNETES.md, "GitOps").
 Arguments: dict "ctx" . "secret" name "key" key "value" given "generate" freshValue
 */}}
 {{- define "qnop.stableValue" -}}
 {{- $existing := lookup "v1" "Secret" .ctx.Release.Namespace .secret }}
-{{- if and $existing $existing.data (hasKey $existing.data .key) }}
-{{- index $existing.data .key | b64dec }}
-{{- else if .value }}
+{{- if .value }}
 {{- .value }}
+{{- else if and $existing $existing.data (hasKey $existing.data .key) }}
+{{- index $existing.data .key | b64dec }}
 {{- else }}
 {{- .generate }}
 {{- end }}

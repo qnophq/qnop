@@ -101,6 +101,20 @@ jobs:
             || { echo "::error::SPA bundle missing from the boot jar"; exit 1; }
           ls -lh deploy/context/app.jar
 
+      # The Helm chart (issue #892, ADR-0066), versioned in lockstep with the image: the chart in
+      # the repository carries a placeholder version, stamped here from the tag. Linted and
+      # packaged before anything is published, so a broken chart stops the release early.
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.0
+
+      - name: Lint and package the Helm chart
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          helm lint deploy/helm/qnop --strict --set ingress.host=qnop.example.com --set image.tag="$VERSION"
+          helm package deploy/helm/qnop --version "$VERSION" --app-version "$VERSION" -d dist
+
       # Publish the Spring-free published contracts — qnop-spi and qnop-api
       # (models + endpoints) — to GitHub Packages so the private qnop-enterprise
       # repo can depend on this release (issue #497, ADR-0046). Only those three
@@ -203,22 +217,14 @@ jobs:
             cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
           fi
 
-      # The Helm chart (issue #892, ADR-0066), versioned in lockstep with the image: the
-      # chart in the repository carries a placeholder version, stamped here from the tag.
-      - name: Set up Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v4.3.0
-
-      - name: Package and push the Helm chart
+      # Push the chart packaged above, once the image it names is published, and sign it.
+      - name: Push the Helm chart
         id: chart
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          helm lint deploy/helm/qnop --strict --set ingress.host=qnop.example.com --set image.tag="$VERSION"
-          helm package deploy/helm/qnop --version "$VERSION" --app-version "$VERSION" -d dist
           echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           helm push "dist/qnop-${VERSION}.tgz" oci://ghcr.io/qnophq/charts 2>&1 | tee dist/push.log
           DIGEST="$(sed -n 's/^Digest: //p' dist/push.log)"

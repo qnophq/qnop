@@ -101,3 +101,18 @@ tests:
       - lengthEqual:
           path: spec.egress
           count: 4
+
+  - it: lets Prometheus reach the management port in the production example
+    template: templates/networkpolicy.yaml
+    values:
+      - ../examples/values-production.yaml
+    set:
+      image.tag: 1.3.0
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: spec.ingress[1].from
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: monitoring

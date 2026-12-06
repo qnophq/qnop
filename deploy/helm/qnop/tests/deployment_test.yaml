@@ -184,3 +184,19 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: metrics.serviceMonitor needs management.port
+
+  - it: reads the bundled stores' credentials from named Secrets
+    set:
+      postgresql.existingSecret: pg-own
+      minio.existingSecret: minio-own
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QNOP_DB_PASSWORD
+            valueFrom: {secretKeyRef: {name: pg-own, key: password}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QNOP_S3_SECRET_KEY
+            valueFrom: {secretKeyRef: {name: minio-own, key: secret-key}}

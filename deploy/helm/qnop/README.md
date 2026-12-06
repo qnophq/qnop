@@ -26,10 +26,10 @@ Kubernetes: `>=1.29.0-0`
 | admin.existingSecret | string | `""` | Name of a Secret holding the initial `admin` password under `password`. Recommended for automated installs; without it a one-time password is generated on first start and shown in the pod's log (see NOTES). |
 | admin.passwordKey | string | `"password"` | Key in that Secret. |
 | affinity | object | `{}` |  |
-| auth.encryptionKey | string | `""` | Key material for stored secrets (>= 32 characters, >= 8 distinct). Empty = generated. |
+| auth.encryptionKey | string | `""` | Key material for stored secrets (>= 32 characters, >= 8 distinct). Empty = generated once and kept; a value set here replaces the stored one — rotate only as docs/DEPLOYMENT.md describes, with the old key in `previousEncryptionSecret`. |
 | auth.encryptionSalt | string | `""` | Hex-encoded salt (>= 16 hex digits). Empty = generated. |
 | auth.existingSecret | string | `""` | Name of an existing Secret with the keys `jwt-secret`, `encryption-key` and `encryption-salt` (the salt hex-encoded). When empty, the chart creates one: from the values below if set, otherwise generated once at install and kept across upgrades. ROTATING the encryption key or salt makes stored secrets (SMTP password, OIDC client secrets) unreadable — follow docs/DEPLOYMENT.md, "Rotating the encryption key". |
-| auth.jwtSecret | string | `""` | HMAC secret for access tokens (>= 32 characters, >= 8 distinct). Empty = generated. |
+| auth.jwtSecret | string | `""` | HMAC secret for access tokens (>= 32 characters, >= 8 distinct). Empty = generated once and kept; a value set here replaces the stored one (changing it ends all sessions). |
 | auth.previousEncryptionSecret | string | `""` | Name of a Secret with `encryption-key-previous` (and optionally `encryption-salt-previous`), only while rotating the encryption key. |
 | auth.secretsWriteFormat | string | `"v2"` | `v2` (default) or `legacy`; see docs/DEPLOYMENT.md before changing. |
 | auth.trustedProxyCidrs | string | `""` | Comma-separated CIDRs of every proxy hop in front of qnop (the ingress controller's pods, the load balancer). Only then are rate limits and usage tracking keyed on the real client address. Never list a range clients connect from (docs/DEPLOYMENT.md). |
@@ -51,7 +51,7 @@ Kubernetes: `>=1.29.0-0`
 | features | object | `{}` | Feature switches, rendered as QNOP_FEATURES_<NAME>, e.g. `selfRegistration: false` becomes QNOP_FEATURES_SELF_REGISTRATION=false. See docs/DEPLOYMENT.md for the list. |
 | fullnameOverride | string | `""` | Overrides the full resource name prefix (default: `<release>-qnop`). |
 | http.corsAllowedOrigins | string | `""` | Only needed for a browser client on a different origin; the embedded UI is same-origin. |
-| http.forwardHeadersStrategy | string | `"framework"` | `framework` lets X-Forwarded-Proto/Host from the ingress drive scheme and host (Secure cookies, redirects). Set `none` only if clients reach the pods directly. |
+| http.forwardHeadersStrategy | string | `"framework"` | `framework` lets X-Forwarded-Proto/Host from the ingress drive scheme and host (Secure cookies, redirects). Set `none` only if clients reach the pods directly. Until issue #1019 is fixed, `framework` lets a caller that reaches the pods without the ingress pick the address the per-IP rate limits key on; `networkPolicy.enabled` closes that path. |
 | http.shutdownGraceSeconds | int | `30` | Graceful-shutdown drain window (QNOP_HTTP_SHUTDOWN_GRACE, seconds). |
 | http.uploadLimitMb | int | `55` | Multipart ceiling in MB (QNOP_UPLOAD_MULTIPART_LIMIT_MB). Also sizes the ingress body limit, so uploads up to this size pass the ingress. |
 | httpRoute | object | `{"annotations":{},"enabled":false,"hostnames":[],"parentRefs":[]}` | Gateway API HTTPRoute as an alternative to the Ingress. |
@@ -78,14 +78,15 @@ Kubernetes: `>=1.29.0-0`
 | metrics.serviceMonitor.enabled | bool | `false` | Create a Prometheus Operator ServiceMonitor. Needs `management.port` or `metrics.scrapeTokenSecret`. |
 | metrics.serviceMonitor.interval | string | `"30s"` |  |
 | metrics.serviceMonitor.labels | object | `{}` |  |
-| minio | object | `{"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"cgr.dev/chainguard/minio","tag":"latest@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec"},"persistence":{"size":"20Gi","storageClass":""},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}}` | EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an operator-run store in production and set `objectStorage.*`. |
+| minio | object | `{"enabled":true,"existingSecret":"","image":{"pullPolicy":"IfNotPresent","repository":"cgr.dev/chainguard/minio","tag":"latest@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec"},"persistence":{"size":"20Gi","storageClass":""},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}}` | EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an operator-run store in production and set `objectStorage.*`. |
+| minio.existingSecret | string | `""` | Existing Secret with the bundled MinIO's root credentials (keys `access-key`, `secret-key`). Empty = generated once and kept. Required under `helm template` renderers. |
 | multiInstance.acknowledged | bool | `false` | Running more than one replica is not yet safe (issue #891: the OIDC login keeps its state in an in-memory session, settings are cached per pod, rate limits count per pod). The chart refuses `replicaCount > 1` or an enabled autoscaler until you set this to true, stating that you have read #891 and accept those limits. |
 | nameOverride | string | `""` | Overrides the chart name in resource names. |
 | networkPolicy.egress.extraTo | list | `[]` |  |
 | networkPolicy.egress.restrict | bool | `false` | When true, qnop may only reach DNS, the bundled stores and `extraTo`. List your external PostgreSQL, S3, SMTP and OIDC provider there, or keep this false. |
 | networkPolicy.enabled | bool | `false` | Restrict traffic to and from the qnop pods (and the bundled stores). |
 | networkPolicy.ingressFrom | list | `[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"ingress-nginx"}}}]` | Who may reach qnop's HTTP port, as NetworkPolicy peers. Default: the namespace of an ingress-nginx controller. Adjust to your controller. |
-| networkPolicy.managementFrom | list | `[]` | Who may reach the management port (Prometheus). |
+| networkPolicy.managementFrom | list | `[]` | Who may reach the management port, i.e. Prometheus, e.g. its namespace. Empty admits only the `helm test` pod, so a ServiceMonitor scrape would be dropped. (The kubelet's probes are not subject to NetworkPolicy.) |
 | nodeSelector | object | `{}` |  |
 | objectStorage.accessKey | string | `""` |  |
 | objectStorage.accessKeyKey | string | `"access-key"` |  |
@@ -108,7 +109,8 @@ Kubernetes: `>=1.29.0-0`
 | podSecurityContext.runAsNonRoot | bool | `true` |  |
 | podSecurityContext.runAsUser | int | `999` | The image's `qnop` user. |
 | podSecurityContext.seccompProfile.type | string | `"RuntimeDefault"` |  |
-| postgresql | object | `{"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"docker.io/library/postgres","tag":"18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a"},"persistence":{"size":"8Gi","storageClass":""},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}}` | EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`. |
+| postgresql | object | `{"enabled":true,"existingSecret":"","image":{"pullPolicy":"IfNotPresent","repository":"docker.io/library/postgres","tag":"18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a"},"persistence":{"size":"8Gi","storageClass":""},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}}` | EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`. |
+| postgresql.existingSecret | string | `""` | Existing Secret with the bundled database's password (key `password`). Empty = generated once and kept. Required under Argo CD and other `helm template` renderers. |
 | preStopSleepSeconds | int | `10` | Seconds the pod sleeps in preStop so the endpoint is removed from the Service before Tomcat stops accepting connections. |
 | priorityClassName | string | `""` |  |
 | probes.liveness.failureThreshold | int | `4` |  |

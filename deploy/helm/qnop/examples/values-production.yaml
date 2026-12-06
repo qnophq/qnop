@@ -64,6 +64,12 @@ podDisruptionBudget:
 
 networkPolicy:
   enabled: true
+  # Your ingress controller's namespace (default: ingress-nginx) may reach HTTP; Prometheus the
+  # management port. Without managementFrom the ServiceMonitor's scrapes are dropped.
+  managementFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
 
 resources:
   requests:

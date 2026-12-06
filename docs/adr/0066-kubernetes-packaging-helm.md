@@ -50,8 +50,12 @@ subchart's own values surface would become part of qnop's. Production disables b
 ### Secrets
 
 - `QNOP_AUTH_JWT_SECRET`, `QNOP_AUTH_ENCRYPTION_KEY`, `QNOP_AUTH_ENCRYPTION_SALT` come from an
-  `existingSecret`, or the chart generates them **once** and reads them back with `lookup` on every
-  upgrade. The bundled stores' passwords work the same way.
+  `existingSecret`, from explicit values (which win, so setting one is how it is rotated), or the
+  chart generates them **once** and reads them back with `lookup` on every upgrade. The bundled
+  stores' passwords work the same way and can also come from an `existingSecret`.
+- `lookup` needs a live cluster. Renderers that use `helm template` — Argo CD among them — see
+  nothing and would regenerate the values on every sync, so such installs must name existing
+  Secrets for all of them (`docs/KUBERNETES.md`, "GitOps"). The chart cannot detect this case.
 - Generated Secrets carry `helm.sh/resource-policy: keep`. The PVCs of the StatefulSets already
   survive `helm uninstall`; a reinstall onto them must find the same keys, or the database password
   and every stored secret become unreadable.
@@ -116,7 +120,7 @@ reinstalls onto the kept volumes. `.github/workflows/helm.yml` runs both on char
 
 - **Plain manifests or Kustomize.** No templating of the many environment variables and no install
   lifecycle (generated secrets, tests, upgrades). Rejected; the chart can still be rendered to
-  manifests with `helm template`.
+  manifests with `helm template`, provided every secret comes from an existing Secret.
 - **Bitnami PostgreSQL/MinIO subcharts.** See above: availability and a foreign values surface.
 - **An operator with CRDs.** Out of proportion for one stateless Deployment; enterprise packaging
   (ADR-0039) can layer on this chart with an image override and extra values.

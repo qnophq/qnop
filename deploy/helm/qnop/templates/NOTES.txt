@@ -52,6 +52,11 @@ controller and shares its login rate limits. Set it to the controller's pod CIDR
 NOTE: the ingress serves plain HTTP. The refresh cookie is Secure, so browsers keep a session
 only over HTTPS (or on localhost). Enable ingress.tls for anything beyond a quick look.
 {{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.metrics.serviceMonitor.enabled (not (ternary .Values.networkPolicy.managementFrom .Values.networkPolicy.ingressFrom (not (empty .Values.management.port)))) }}
+
+NOTE: the NetworkPolicy admits no scraper to the metrics endpoint, so Prometheus scrapes are
+dropped. List Prometheus in networkPolicy.{{ ternary "managementFrom" "ingressFrom" (not (empty .Values.management.port)) }}.
+{{- end }}
 {{- if eq .Values.image.repository "docker.io/qnophq/qnop-ce" }}
 
 DOCX: the released image has no LibreOffice, so this instance accepts PDF only. See

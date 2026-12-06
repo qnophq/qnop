@@ -17,7 +17,8 @@ UNITTEST_IMAGE="helmunittest/helm-unittest:4.3.0-1.2.1@sha256:fed74186027b67cbed
 HELM_DOCS_IMAGE="jnorwood/helm-docs:v1.14.2@sha256:7e562b49ab6b1dbc50c3da8f2dd6ffa8a5c6bba327b1c6335cc15ce29267979c"
 KUBECONFORM_IMAGE="ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e"
 KUBE_VERSION="${KUBE_VERSION:-1.31.0}"
-CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+# Pinned to a commit of the CRD schema catalogue, so a change there cannot turn this check red.
+CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/b47880ea17febcd167ee477066b2dee882a5c37a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 values_files=("$CHART"/ci/*-values.yaml "$CHART"/examples/values-*.yaml)
 
@@ -31,10 +32,12 @@ for values in "${values_files[@]}"; do
 done
 
 echo "== helm-unittest"
-docker run --rm -v "$PWD/$CHART:/apps" -u "$(id -u):$(id -g)" "$UNITTEST_IMAGE" .
+# The container runs with the caller's uid so it can write into the checkout; that uid has no
+# home directory in the image (CI's runner is 1001), so point Helm's caches at /tmp.
+docker run --rm -v "$PWD/$CHART:/apps" -u "$(id -u):$(id -g)" -e HOME=/tmp "$UNITTEST_IMAGE" .
 
 echo "== helm-docs"
-docker run --rm -v "$PWD/$CHART:/helm-docs" -u "$(id -u):$(id -g)" "$HELM_DOCS_IMAGE" --log-level warning
+docker run --rm -v "$PWD/$CHART:/helm-docs" -u "$(id -u):$(id -g)" -e HOME=/tmp "$HELM_DOCS_IMAGE" --log-level warning
 if [ "${HELM_DOCS_FIX:-0}" != 1 ] && ! git diff --quiet -- "$CHART/README.md"; then
   git --no-pager diff -- "$CHART/README.md"
   echo "::error::deploy/helm/qnop/README.md is stale; run HELM_DOCS_FIX=1 bash scripts/helm-check.sh and commit it" >&2

@@ -1,6 +1,6 @@
 # Running qnop on Kubernetes
 
-qnop ships a Helm chart (`oci://ghcr.io/qnophq/charts/qnop`, source in [`deploy/helm/qnop`](../deploy/helm/qnop); ADR-0066). It needs Kubernetes 1.29 or newer and Helm 3.8 or newer. Everything the chart sets is part of the environment contract in [DEPLOYMENT.md](DEPLOYMENT.md), which stays authoritative; this guide covers what is specific to Kubernetes.
+qnop ships a Helm chart (`oci://ghcr.io/qnophq/charts/qnop`, source in [`deploy/helm/qnop`](../deploy/helm/qnop); ADR-0066). It needs Kubernetes 1.29 or newer and Helm 3.8 or newer for OCI charts; CI tests it with Helm 4.3, and Helm 3.19 renders the same objects. Everything the chart sets is part of the environment contract in [DEPLOYMENT.md](DEPLOYMENT.md), which stays authoritative; this guide covers what is specific to Kubernetes.
 
 The chart is versioned with qnop: chart `1.4.0` installs qnop `1.4.0`.
 
@@ -106,20 +106,40 @@ qnop runs as UID 999 with a read-only root filesystem; `/tmp` is a writable `emp
 
 **NetworkPolicy** (`networkPolicy.enabled=true`): qnop accepts HTTP from `networkPolicy.ingressFrom` only (default: the `ingress-nginx` namespace — adjust to your controller), and the bundled stores accept qnop only. With `networkPolicy.egress.restrict=true` qnop may reach only DNS, the bundled stores and the peers in `networkPolicy.egress.extraTo` — list your PostgreSQL, S3, SMTP server and OIDC providers there.
 
+## GitOps (Argo CD, Flux)
+
+The chart generates secrets once and reads them back on every upgrade with Helm's `lookup`. That needs a live connection to the cluster at render time:
+
+- **Flux** (helm-controller) runs real `helm install`/`upgrade`; generated secrets work as described.
+- **Argo CD** renders with `helm template` and applies the result. `lookup` sees nothing there, so a generated value would be **regenerated on every sync** — new encryption keys make stored secrets unreadable, and a new database password locks qnop out of the bundled PostgreSQL, which keeps the password of its first start.
+
+Under Argo CD (or any other `helm template` pipeline), name existing Secrets for everything the chart would otherwise generate, created with a tool of your choice (Sealed Secrets, External Secrets, SOPS):
+
+```yaml
+auth:
+  existingSecret: qnop-auth          # jwt-secret, encryption-key, encryption-salt
+postgresql:
+  existingSecret: qnop-postgresql    # password (bundled store only)
+minio:
+  existingSecret: qnop-minio         # access-key, secret-key (bundled store only)
+```
+
+With external stores, `database.existingSecret` and `objectStorage.existingSecret` cover the rest, as in the production example.
+
 ## Health, shutdown and metrics
 
 - The probes use `/actuator/health/liveness` and `/actuator/health/readiness`. Never point a probe or load balancer at the aggregate `/actuator/health`: it also reports cluster-wide state, such as a job stuck anywhere, and would take every pod out at once.
 - The first start runs the Liquibase migrations; the startup probe allows ten minutes (`probes.startup`).
 - On shutdown, the pod sleeps `preStopSleepSeconds` (10 s) so the endpoint leaves the Service, then drains for `http.shutdownGraceSeconds` (30 s). `terminationGracePeriodSeconds` is derived from both.
-- **Metrics:** set `management.port` (e.g. `8081`) to serve health and `/actuator/prometheus` on their own port, behind a separate `<release>-management` Service that the ingress never routes to. With the Prometheus Operator, `metrics.serviceMonitor.enabled=true` scrapes it. Without a management port, give Prometheus a scrape token (`metrics.scrapeTokenSecret`, key `token`). The Grafana dashboard and alert rules are in [OBSERVABILITY.md](OBSERVABILITY.md).
+- **Metrics:** set `management.port` (e.g. `8081`) to serve health and `/actuator/prometheus` on their own port, behind a separate `<release>-management` Service that the ingress never routes to. With the Prometheus Operator, `metrics.serviceMonitor.enabled=true` scrapes it; with the NetworkPolicy enabled, admit Prometheus in `networkPolicy.managementFrom`, or its scrapes are dropped. Without a management port, give Prometheus a scrape token (`metrics.scrapeTokenSecret`, key `token`). The Grafana dashboard and alert rules are in [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ## Upgrades
 
 1. Read the release notes of every version you skip: <https://github.com/qnophq/qnop/releases>.
 2. Back up the database and the bucket **as a pair**.
-3. `helm upgrade qnop oci://ghcr.io/qnophq/charts/qnop --version <new> -n qnop --reuse-values` (or with your values file).
+3. `helm upgrade qnop oci://ghcr.io/qnophq/charts/qnop --version <new> -n qnop -f values.yaml` with the values file you installed with. Avoid plain `--reuse-values`: it does not pick up the defaults of values a newer chart adds (Helm 3.14+ offers `--reset-then-reuse-values` for that).
 
-The generated secrets are read back from the cluster, so an upgrade never changes them. The new pod starts next to the old one (`maxUnavailable: 0`) and applies the migrations; the Liquibase lock keeps the two from migrating at once. Migrations only go forward: **downgrades are not supported** — restore the backup instead. If a pod is killed mid-migration and the next one waits on a lock that nobody holds, see the Liquibase documentation on releasing `DATABASECHANGELOGLOCK`.
+Generated secrets are read back from the cluster, so an upgrade never changes them; a value you set explicitly (`auth.jwtSecret` …) replaces the stored one. The new pod starts next to the old one (`maxUnavailable: 0`) and applies the migrations; the Liquibase lock keeps the two from migrating at once. Migrations only go forward: **downgrades are not supported** — restore the backup instead. If a pod is killed mid-migration and the next one waits on a lock that nobody holds, see the Liquibase documentation on releasing `DATABASECHANGELOGLOCK`.
 
 ## Backup and restore
 
