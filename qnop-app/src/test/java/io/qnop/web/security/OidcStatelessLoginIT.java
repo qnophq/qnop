@@ -111,18 +111,20 @@ class OidcStatelessLoginIT extends AbstractIntegrationTest {
                 .getFirst("state"),
             StandardCharsets.UTF_8);
 
-    // A fresh request with nothing but the cookie — as on another instance. The state matches, so
-    // the filter gets past the stored-request check and consumes the cookie; the (fake) code then
-    // fails at the provider, which this test does not reach out to.
+    // A fresh request with nothing but the cookie — as on another instance — answering the way an
+    // IdP does when the user declines. The filter must find the stored request (the state
+    // matches) and consume the cookie before it looks at the error, and nothing goes out to
+    // the provider, because there is no code to exchange.
     MvcResult callback =
         mockMvc
             .perform(
                 get("/login/oauth2/code/{id}", registrationId)
                     .cookie(cookie)
-                    .param("code", "not-a-real-code")
+                    .param("error", "access_denied")
                     .param("state", state))
             .andReturn();
 
+    assertThat(callback.getResponse().getRedirectedUrl()).isEqualTo("/login?error");
     assertThat(callback.getRequest().getSession(false)).isNull();
     assertThat(callback.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
         .anySatisfy(

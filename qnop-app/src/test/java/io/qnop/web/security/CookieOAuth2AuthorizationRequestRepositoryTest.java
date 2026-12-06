@@ -200,6 +200,18 @@ class CookieOAuth2AuthorizationRequestRepositoryTest {
   }
 
   @Test
+  @DisplayName("a second cookie of the same name (planted or stale) does not hide the matching one")
+  void duplicateNameDoesNotHideTheMatchingCookie() {
+    CookieOAuth2AuthorizationRequestRepository repository = repository(SECRET, NOW);
+    Cookie real = save(repository);
+    Cookie planted = new Cookie(CookieOAuth2AuthorizationRequestRepository.COOKIE_NAME, "junk");
+    MockHttpServletRequest request = callback(null, "state-123");
+    request.setCookies(planted, real);
+
+    assertThat(repository.loadAuthorizationRequest(request)).isNotNull();
+  }
+
+  @Test
   @DisplayName("consuming the request deletes the cookie")
   void removeDeletesTheCookie() {
     CookieOAuth2AuthorizationRequestRepository repository = repository(SECRET, NOW);

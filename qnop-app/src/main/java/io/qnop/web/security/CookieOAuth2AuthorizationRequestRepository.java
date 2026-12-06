@@ -68,6 +68,13 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Like Spring's session-backed default, one login can be in flight per browser: starting a
  * second one replaces the first, whose callback then fails the {@code state} check.
+ *
+ * <p>A copied cookie stays valid until it expires; there is no server-side record to cross off.
+ * That is the price of keeping no state, and it buys an attacker nothing: the cookie only matches a
+ * callback that carries its {@code state}, and completing that callback needs the IdP's single-use
+ * authorization code, bound to the PKCE verifier in the cookie and to the browser that was sent to
+ * the IdP. Should a sibling host plant a second cookie of the same name, every candidate is tried
+ * and the one whose {@code state} matches wins.
  */
 @Component
 public class CookieOAuth2AuthorizationRequestRepository
@@ -86,6 +93,10 @@ public class CookieOAuth2AuthorizationRequestRepository
   private static final int VERSION = 1;
   private static final byte[] ASSOCIATED_DATA =
       (COOKIE_NAME + ":v" + VERSION).getBytes(StandardCharsets.US_ASCII);
+
+  /** Above this, a browser may drop the cookie (4096 bytes for name, value and attributes). */
+  static final int SIZE_WARNING_THRESHOLD = 3800;
+
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {};
 
@@ -112,8 +123,21 @@ public class CookieOAuth2AuthorizationRequestRepository
     if (state == null) {
       return null;
     }
-    OAuth2AuthorizationRequest stored = read(request);
-    return stored != null && state.equals(stored.getState()) ? stored : null;
+    Cookie[] cookies = request.getCookies();
+    if (cookies == null) {
+      return null;
+    }
+    for (Cookie cookie : cookies) {
+      if (!COOKIE_NAME.equals(cookie.getName())) {
+        continue;
+      }
+      Map<String, Object> fields = open(cookie.getValue());
+      OAuth2AuthorizationRequest stored = fields == null ? null : fromMap(fields);
+      if (stored != null && state.equals(stored.getState())) {
+        return stored;
+      }
+    }
+    return null;
   }
 
   @Override
@@ -126,7 +150,17 @@ public class CookieOAuth2AuthorizationRequestRepository
       return;
     }
     String value = seal(toMap(authorizationRequest));
-    response.addHeader(HttpHeaders.SET_COOKIE, cookie(value, LIFETIME).toString());
+    String header = cookie(value, LIFETIME).toString();
+    if (header.length() > SIZE_WARNING_THRESHOLD) {
+      // The browser may silently drop it, and the callback would then fail with a bare
+      // authorization_request_not_found. Say why here, where the cause is visible.
+      log.warn(
+          "The OAuth2 authorization-request cookie is {} bytes; browsers may drop cookies over"
+              + " 4096 bytes and the login would fail. Check the provider's scopes and"
+              + " authorization URL.",
+          header.length());
+    }
+    response.addHeader(HttpHeaders.SET_COOKIE, header);
   }
 
   @Override
@@ -137,20 +171,6 @@ public class CookieOAuth2AuthorizationRequestRepository
       clear(response);
     }
     return stored;
-  }
-
-  private OAuth2AuthorizationRequest read(HttpServletRequest request) {
-    Cookie[] cookies = request.getCookies();
-    if (cookies == null) {
-      return null;
-    }
-    for (Cookie cookie : cookies) {
-      if (COOKIE_NAME.equals(cookie.getName())) {
-        Map<String, Object> fields = open(cookie.getValue());
-        return fields == null ? null : fromMap(fields);
-      }
-    }
-    return null;
   }
 
   private void clear(HttpServletResponse response) {
