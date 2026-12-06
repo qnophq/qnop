@@ -48,7 +48,7 @@ The chart creates the user `admin` on the first start.
 
 ## Production install
 
-Start from [`examples/values-production.yaml`](../deploy/helm/qnop/examples/values-production.yaml). It disables the bundled stores, reads every secret from a Secret you manage, enables TLS through cert-manager, JSON logs, a management port with a ServiceMonitor, a PodDisruptionBudget and a NetworkPolicy.
+Start from [`examples/values-production.yaml`](../deploy/helm/qnop/examples/values-production.yaml). It disables the bundled stores, reads every secret from a Secret you manage, enables TLS through cert-manager, JSON logs, a management port with a ServiceMonitor (this needs the Prometheus Operator's CRDs; without them `helm install` fails with `no matches for kind "ServiceMonitor"` — set `metrics.serviceMonitor.enabled=false` then), a PodDisruptionBudget and a NetworkPolicy.
 
 1. **PostgreSQL 14 or newer**, managed or operator-run (for example CloudNativePG). Set `database.host`, `database.name`, `database.username` and `database.existingSecret` (key `password`).
 2. **S3-compatible object storage.** Set `objectStorage.endpoint` (empty for AWS S3), `region`, `bucket`, `pathStyleAccess` (`false` for AWS S3, `true` for most others) and `objectStorage.existingSecret` (keys `access-key`, `secret-key`). Create the bucket beforehand, or set `objectStorage.autoCreateBucket=true`.

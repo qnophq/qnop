@@ -57,6 +57,8 @@ management:
   port: 8081
 metrics:
   serviceMonitor:
+    # Needs the Prometheus Operator's CRDs in the cluster; without them the install fails
+    # with `no matches for kind "ServiceMonitor"`. Set false if you scrape another way.
     enabled: true
 
 podDisruptionBudget:

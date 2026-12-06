@@ -51,7 +51,7 @@ Kubernetes: `>=1.29.0-0`
 | features | object | `{}` | Feature switches, rendered as QNOP_FEATURES_<NAME>, e.g. `selfRegistration: false` becomes QNOP_FEATURES_SELF_REGISTRATION=false. See docs/DEPLOYMENT.md for the list. |
 | fullnameOverride | string | `""` | Overrides the full resource name prefix (default: `<release>-qnop`). |
 | http.corsAllowedOrigins | string | `""` | Only needed for a browser client on a different origin; the embedded UI is same-origin. |
-| http.forwardHeadersStrategy | string | `"framework"` | `framework` lets X-Forwarded-Proto/Host from the ingress drive scheme and host (Secure cookies, redirects). Set `none` only if clients reach the pods directly. Until issue #1019 is fixed, `framework` lets a caller that reaches the pods without the ingress pick the address the per-IP rate limits key on; `networkPolicy.enabled` closes that path. |
+| http.forwardHeadersStrategy | string | `"framework"` | `framework` lets X-Forwarded-Proto/Host from the ingress drive scheme and host (Secure cookies, redirects). Set `none` only if clients reach the pods directly. Avoid `native`: Tomcat then trusts its own proxy list, not `auth.trustedProxyCidrs` (#1021). |
 | http.shutdownGraceSeconds | int | `30` | Graceful-shutdown drain window (QNOP_HTTP_SHUTDOWN_GRACE, seconds). |
 | http.uploadLimitMb | int | `55` | Multipart ceiling in MB (QNOP_UPLOAD_MULTIPART_LIMIT_MB). Also sizes the ingress body limit, so uploads up to this size pass the ingress. |
 | httpRoute | object | `{"annotations":{},"enabled":false,"hostnames":[],"parentRefs":[]}` | Gateway API HTTPRoute as an alternative to the Ingress. |
