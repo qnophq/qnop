@@ -38,8 +38,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
 
@@ -48,7 +48,7 @@ import org.springframework.stereotype.Component;
  * refresh session (reusing the issue-#17 refresh-token + cookie machinery), and redirects to the
  * SPA. The access token is delivered by the SPA's subsequent {@code /api/v1/auth/refresh} call, so
  * it never travels in a URL. The provider's access token (used only for the GitHub email fallback)
- * is read from the {@link OAuth2AuthorizedClientService}.
+ * is read from the callback request's {@link OAuth2AuthorizedClientRepository} (issue #1028).
  *
  * <p>This handler runs <em>only after</em> Spring Security's {@code
  * OAuth2LoginAuthenticationFilter} has already authenticated the callback — which includes
@@ -65,7 +65,7 @@ public class OidcLoginSuccessHandler implements AuthenticationSuccessHandler {
   private final OidcLoginService oidcLoginService;
   private final RefreshTokenService refreshTokenService;
   private final RefreshTokenCookieFactory cookieFactory;
-  private final OAuth2AuthorizedClientService authorizedClientService;
+  private final OAuth2AuthorizedClientRepository authorizedClients;
   private final QnopProperties properties;
   private final AuthMeters meters;
 
@@ -73,13 +73,13 @@ public class OidcLoginSuccessHandler implements AuthenticationSuccessHandler {
       OidcLoginService oidcLoginService,
       RefreshTokenService refreshTokenService,
       RefreshTokenCookieFactory cookieFactory,
-      OAuth2AuthorizedClientService authorizedClientService,
+      OAuth2AuthorizedClientRepository authorizedClients,
       QnopProperties properties,
       AuthMeters meters) {
     this.oidcLoginService = oidcLoginService;
     this.refreshTokenService = refreshTokenService;
     this.cookieFactory = cookieFactory;
-    this.authorizedClientService = authorizedClientService;
+    this.authorizedClients = authorizedClients;
     this.properties = properties;
     this.meters = meters;
   }
@@ -91,7 +91,8 @@ public class OidcLoginSuccessHandler implements AuthenticationSuccessHandler {
     OAuth2AuthenticationToken token = (OAuth2AuthenticationToken) authentication;
     String target;
     try {
-      LoginResult result = oidcLoginService.completeLogin(token, providerAccessToken(token));
+      LoginResult result =
+          oidcLoginService.completeLogin(token, providerAccessToken(token, request));
       IssuedRefreshToken refresh = refreshTokenService.issue(result.userId());
       response.addHeader(
           HttpHeaders.SET_COOKIE,
@@ -128,10 +129,10 @@ public class OidcLoginSuccessHandler implements AuthenticationSuccessHandler {
     return "oidc";
   }
 
-  private String providerAccessToken(OAuth2AuthenticationToken token) {
+  private String providerAccessToken(OAuth2AuthenticationToken token, HttpServletRequest request) {
     OAuth2AuthorizedClient client =
-        authorizedClientService.loadAuthorizedClient(
-            token.getAuthorizedClientRegistrationId(), token.getName());
+        authorizedClients.loadAuthorizedClient(
+            token.getAuthorizedClientRegistrationId(), token, request);
     return client == null || client.getAccessToken() == null
         ? null
         : client.getAccessToken().getTokenValue();

@@ -41,15 +41,12 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.oauth2.client.InMemoryOAuth2AuthorizedClientService;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.oauth2.client.web.AuthenticatedPrincipalOAuth2AuthorizedClientRepository;
-import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
@@ -250,11 +247,12 @@ public class SecurityConfiguration {
 
   /**
    * Dedicated chain for the OIDC/OAuth2 browser login handshake (issue #21). It is scoped to the
-   * authorization-start and callback URLs only, so the main API chain above stays STATELESS. A
-   * session may be created here (IF_REQUIRED) to hold the in-flight authorization request between
-   * the redirect to the IdP and the callback — this avoids storing (and deserializing) the
-   * authorization request in a cookie. On success, {@link OidcLoginSuccessHandler} sets the qnop
-   * refresh cookie and redirects to the SPA; the session is irrelevant to the token-based API.
+   * authorization-start and callback URLs only and, like the API chain, STATELESS (issue #1028,
+   * ADR-0067): the in-flight authorization request travels in an encrypted cookie ({@link
+   * CookieOAuth2AuthorizationRequestRepository}) and the provider's token lives for the callback
+   * request only ({@link RequestScopedOAuth2AuthorizedClientRepository}), so the callback may land
+   * on any instance. On success, {@link OidcLoginSuccessHandler} sets the qnop refresh cookie and
+   * redirects to the SPA.
    */
   @Bean
   @Order(1)
@@ -268,6 +266,8 @@ public class SecurityConfiguration {
       ClientRegistrationRepository clientRegistrationRepository,
       OidcLoginSuccessHandler oidcLoginSuccessHandler,
       PromptAwareOAuth2AuthorizationRequestResolver promptAwareResolver,
+      CookieOAuth2AuthorizationRequestRepository authorizationRequestRepository,
+      RequestScopedOAuth2AuthorizedClientRepository authorizedClientRepository,
       CorsConfigurationSource corsConfigurationSource)
       throws Exception {
     http.securityMatcher("/oauth2/authorization/**", "/login/oauth2/code/**")
@@ -277,26 +277,30 @@ public class SecurityConfiguration {
                 oauth2
                     .clientRegistrationRepository(clientRegistrationRepository)
                     .authorizationEndpoint(
-                        endpoint -> endpoint.authorizationRequestResolver(promptAwareResolver))
-                    .successHandler(oidcLoginSuccessHandler))
+                        endpoint ->
+                            endpoint
+                                .authorizationRequestResolver(promptAwareResolver)
+                                .authorizationRequestRepository(authorizationRequestRepository))
+                    .authorizedClientRepository(authorizedClientRepository)
+                    .successHandler(oidcLoginSuccessHandler)
+                    .failureHandler(oidcLoginFailureHandler()))
         .cors(cors -> cors.configurationSource(corsConfigurationSource))
         .csrf(csrf -> csrf.disable())
         .sessionManagement(
-            session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
+            session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
     return http.build();
   }
 
-  /** Persists the OAuth2 access token (app-wide, in memory) so the success handler can read it. */
-  @Bean
-  OAuth2AuthorizedClientService oauth2AuthorizedClientService(
-      ClientRegistrationRepository clientRegistrationRepository) {
-    return new InMemoryOAuth2AuthorizedClientService(clientRegistrationRepository);
-  }
-
-  @Bean
-  OAuth2AuthorizedClientRepository oauth2AuthorizedClientRepository(
-      OAuth2AuthorizedClientService authorizedClientService) {
-    return new AuthenticatedPrincipalOAuth2AuthorizedClientRepository(authorizedClientService);
+  /**
+   * The default OAuth2 login failure redirect ({@code /login?error}), without the session Spring's
+   * handler would otherwise create to remember the exception (issue #1028): a failed callback must
+   * leave no state behind either. The SPA reads the error from the URL, not from a session.
+   */
+  private static SimpleUrlAuthenticationFailureHandler oidcLoginFailureHandler() {
+    SimpleUrlAuthenticationFailureHandler handler =
+        new SimpleUrlAuthenticationFailureHandler("/login?error");
+    handler.setAllowSessionCreation(false);
+    return handler;
   }
 
   /** Writes the uniform {@code ErrorResponse} 401 instead of a login redirect (issue #45). */

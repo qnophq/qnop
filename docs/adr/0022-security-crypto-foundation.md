@@ -66,3 +66,18 @@ The purpose labels are unique among the HKDF users (`qnop:jwt:*`, the review pse
 **Unreadable secrets — not fail-closed.** A stored secret that no configured key can decrypt (rotated away without keeping the old key as *previous*, or altered — the GCM tag rejects it) does **not** stop the instance. Before #927 it did, by accident: the settings snapshot threw at start-up. Refusing to boot over one SMTP password or one OIDC provider bricks the whole deployment, including the admin screens that would fix it. Instead the value reads as **unset**, with a loud error log naming the setting/provider (never the value), and the start-up pass records a `secrets.unreadable` SYSTEM audit event listing them, visible to administrators and auditors in the audit trail. The ciphertext is preserved — the settings snapshot never writes it back, and `OidcProvider` is `@DynamicUpdate` so an unrelated provider edit does not overwrite the column — so restoring the right key as *previous* recovers it, and an administrator can alternatively enter the secret again. Failing open here is safe because every affected feature (SMTP login, an OIDC client) then fails at its own boundary instead of with a wrong secret; an OIDC provider whose stored secret is unreadable is not registered at all, with a log line saying why. The `secrets.unreadable` event is recorded only when the set of unreadable secrets differs from the last one reported (the error log repeats on each start). Likewise the pass itself never stops start-up: a failure is logged, audited as `secrets.reencryption_failed` (exception type only) and retried on the next start. Only an undecryptable value is treated as unset — `SecretDecryptionException`; a missing AES-GCM provider is a different exception type and still fails loudly.
 
 `@ValidSecret` additionally requiring 8 distinct characters applies to `jwt-secret` too; it is a (minor) breaking change for a deployment that used a degenerate secret, called out in `docs/DEPLOYMENT.md`.
+
+## Amendment (2026-12-06, #1028): a derived key that encrypts, for the OIDC login cookie
+
+The OIDC authorization request (`state`, nonce, PKCE verifier) now travels in a cookie between the
+start of a login and the IdP's callback, so the callback may land on any instance (ADR-0067). It is
+sealed with AES-256-GCM (random 96-bit IV, 128-bit tag, the cookie name and a format version as
+associated data) under a key from `JwtKeyService.deriveKey("oidc-authorization-request-cookie")`:
+HKDF over `qnop.auth.jwt-secret` with its own `info` label, so it shares nothing with the token
+signing keys. It is the first derived key that encrypts rather than signs; HKDF output is uniformly
+random, so using the 32 bytes as an AES key is sound. Rotating the JWT secret fails logins in flight
+at that moment, as it already ends all sessions.
+
+A copied cookie is not crossed off on use — keeping no server state is the point — and stays valid
+for its five minutes. It matches only a callback with its own `state`, and completing that callback
+needs the IdP's single-use authorization code, bound to the PKCE verifier in the cookie.
