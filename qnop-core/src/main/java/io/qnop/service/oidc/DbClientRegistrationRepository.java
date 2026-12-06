@@ -23,11 +23,14 @@ package io.qnop.service.oidc;
 import io.qnop.entity.OidcProvider;
 import io.qnop.service.ClusterCacheInvalidation;
 import jakarta.annotation.PostConstruct;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -69,6 +72,9 @@ public class DbClientRegistrationRepository
   private final AtomicReference<Map<String, ClientRegistration>> cache =
       new AtomicReference<>(Map.of());
 
+  /** When each cached registration's provider row was last changed, as of its build. */
+  private Map<String, Instant> builtFrom = Map.of();
+
   public DbClientRegistrationRepository(
       io.qnop.repository.OidcProviderRepository providers,
       OidcSsrfPolicy ssrfPolicy,
@@ -82,10 +88,11 @@ public class DbClientRegistrationRepository
 
   @PostConstruct
   public void init() {
-    refresh();
     // Other instances' provider changes (issue #1029): a disabled provider or a rotated client
-    // secret must stop working everywhere, not only on the instance that saved it.
-    invalidation.onInvalidation(ClusterCacheInvalidation.OIDC_PROVIDERS, this::refresh);
+    // secret must stop working everywhere, not only on the instance that saved it. Registered
+    // before the first build, so a change committed in between is picked up by the first poll.
+    invalidation.register(ClusterCacheInvalidation.OIDC_PROVIDERS, this::refresh);
+    refresh();
   }
 
   /** Marks the registrations stale on every instance, in the transaction of the change. */
@@ -110,9 +117,21 @@ public class DbClientRegistrationRepository
     return cache.get().values().iterator();
   }
 
-  /** Rebuilds the registration cache from the enabled provider rows. */
+  /**
+   * Rebuilds the registration cache from the enabled provider rows. Serialised, so a refresh on the
+   * invalidation thread and this instance's own after-commit refresh cannot finish out of order.
+   *
+   * <p>A provider whose row has not changed since its registration was last built keeps that
+   * registration when building it fails now (issue #1029): every instance rebuilds on every change,
+   * and a one-off discovery timeout must not silently drop a working provider until the next
+   * change. A provider whose row did change, or that has no earlier registration, is skipped as
+   * before; a disabled one is always dropped.
+   */
   @Transactional(readOnly = true)
-  public void refresh() {
+  public synchronized void refresh() {
+    Map<String, ClientRegistration> previous = cache.get();
+    Map<String, Instant> previousBuiltFrom = builtFrom;
+    Map<String, Instant> nextBuiltFrom = new HashMap<>();
     Map<String, ClientRegistration> built = new LinkedHashMap<>();
     Set<UUID> withStoredSecret = null;
     for (OidcProvider provider : providers.findAll()) {
@@ -136,15 +155,31 @@ public class DbClientRegistrationRepository
       }
       try {
         built.put(registrationId, buildRegistration(provider, registrationId));
+        nextBuiltFrom.put(registrationId, provider.getUpdatedAt());
       } catch (RuntimeException e) {
-        log.warn(
-            "Skipping OIDC provider {} (registrationId={}): {}",
-            provider.getName(),
-            registrationId,
-            e.getMessage());
+        ClientRegistration earlier = previous.get(registrationId);
+        Instant earlierFrom = previousBuiltFrom.get(registrationId);
+        if (earlier != null && Objects.equals(earlierFrom, provider.getUpdatedAt())) {
+          built.put(registrationId, earlier);
+          nextBuiltFrom.put(registrationId, earlierFrom);
+          log.warn(
+              "Could not rebuild OIDC provider {} (registrationId={}), keeping its unchanged"
+                  + " registration: {}",
+              provider.getName(),
+              registrationId,
+              e.getMessage());
+        } else {
+          log.warn(
+              "Skipping OIDC provider {} (registrationId={}): {}",
+              provider.getName(),
+              registrationId,
+              e.getMessage());
+        }
       }
     }
     cache.set(Map.copyOf(built));
+    // A plain copy: rows built in tests or before their first flush may carry no timestamp.
+    builtFrom = new HashMap<>(nextBuiltFrom);
   }
 
   /** Providers whose client-secret column holds a value, read raw (bypassing decryption). */

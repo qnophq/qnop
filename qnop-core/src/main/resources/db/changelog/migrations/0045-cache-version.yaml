@@ -33,3 +33,7 @@ databaseChangeLog:
             columns:
               - column: { name: cache_name, value: oidc-providers }
               - column: { name: version, valueNumeric: 0 }
+      # Liquibase cannot reverse the inserts on its own; dropping the table undoes the whole set.
+      rollback:
+        - dropTable:
+            tableName: cache_version

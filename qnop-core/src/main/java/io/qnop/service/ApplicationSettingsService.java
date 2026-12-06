@@ -110,12 +110,18 @@ public class ApplicationSettingsService {
 
   @PostConstruct
   void init() {
+    // Changes committed by another instance (issue #1029, ADR-0067). Registered before the first
+    // build, so a change committed in between is picked up by the first poll.
+    invalidation.register(ClusterCacheInvalidation.APPLICATION_SETTINGS, this::reloadChanged);
     reload();
-    // Changes committed by another instance (issue #1029, ADR-0067).
-    invalidation.onInvalidation(ClusterCacheInvalidation.APPLICATION_SETTINGS, this::reloadChanged);
   }
 
-  public void reload() {
+  /**
+   * Rebuilds the snapshot. Serialised with {@link #reloadChanged}, so the poll thread's rebuild and
+   * this instance's own after-commit rebuild cannot finish out of order and leave an older snapshot
+   * in place.
+   */
+  public synchronized void reload() {
     snapshot.set(buildSnapshot());
   }
 
@@ -124,7 +130,7 @@ public class ApplicationSettingsService {
    * the path for a change another instance committed. Nothing changed (this instance's own write,
    * already applied after its commit), nothing is notified.
    */
-  void reloadChanged() {
+  synchronized void reloadChanged() {
     Map<ApplicationSettingKey, String> previous = snapshot.get();
     Map<ApplicationSettingKey, String> current = buildSnapshot();
     snapshot.set(current);

@@ -22,6 +22,7 @@ package io.qnop.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -29,8 +30,10 @@ import io.qnop.entity.CacheVersion;
 import io.qnop.repository.CacheVersionRepository;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,8 +42,10 @@ import org.junit.jupiter.api.Test;
 class ClusterCacheInvalidationTest {
 
   private final CacheVersionRepository versions = mock(CacheVersionRepository.class);
+  // Refreshes run on the polling thread here, so each poll's effect is visible at once.
   private final ClusterCacheInvalidation invalidation =
-      new ClusterCacheInvalidation(versions, Duration.ofSeconds(2));
+      new ClusterCacheInvalidation(
+          versions, Duration.ofSeconds(2), cache -> Runnable::run, Clock.systemUTC());
   private final AtomicInteger settingsRefreshes = new AtomicInteger();
   private final AtomicInteger oidcRefreshes = new AtomicInteger();
 
@@ -68,37 +73,58 @@ class ClusterCacheInvalidationTest {
   }
 
   private void register() {
-    invalidation.onInvalidation(
+    invalidation.register(
         ClusterCacheInvalidation.APPLICATION_SETTINGS, settingsRefreshes::incrementAndGet);
-    invalidation.onInvalidation(
-        ClusterCacheInvalidation.OIDC_PROVIDERS, oidcRefreshes::incrementAndGet);
+    invalidation.register(ClusterCacheInvalidation.OIDC_PROVIDERS, oidcRefreshes::incrementAndGet);
   }
 
   @Test
-  @DisplayName("the first poll refreshes every registered cache once, later polls only on a change")
+  @DisplayName("a cache registered at version n is refreshed only once the version moves")
   void refreshesOnlyWhatMoved() throws Exception {
+    when(versions.findById(ClusterCacheInvalidation.APPLICATION_SETTINGS))
+        .thenReturn(Optional.of(row(ClusterCacheInvalidation.APPLICATION_SETTINGS, 0)));
+    when(versions.findById(ClusterCacheInvalidation.OIDC_PROVIDERS))
+        .thenReturn(Optional.of(row(ClusterCacheInvalidation.OIDC_PROVIDERS, 0)));
     register();
     versions(0, 0);
 
+    // The caches were built right after registering: nothing to do yet (no double start-up work).
     invalidation.poll();
-    assertThat(settingsRefreshes).hasValue(1);
-    assertThat(oidcRefreshes).hasValue(1);
-
-    invalidation.poll();
-    assertThat(settingsRefreshes).hasValue(1);
-    assertThat(oidcRefreshes).hasValue(1);
+    assertThat(settingsRefreshes).hasValue(0);
+    assertThat(oidcRefreshes).hasValue(0);
 
     versions(1, 0);
     invalidation.poll();
-    assertThat(settingsRefreshes).hasValue(2);
+    invalidation.poll();
+    assertThat(settingsRefreshes).hasValue(1);
+    assertThat(oidcRefreshes).hasValue(0);
+  }
+
+  @Test
+  @DisplayName("if the version could not be read at registration, the first poll refreshes")
+  void unknownStartingVersionRefreshes() throws Exception {
+    when(versions.findById(anyString())).thenThrow(new IllegalStateException("db down"));
+    register();
+    versions(4, 4);
+
+    invalidation.poll();
+
+    assertThat(settingsRefreshes).hasValue(1);
     assertThat(oidcRefreshes).hasValue(1);
+  }
+
+  @Test
+  @DisplayName("a poll interval that is not positive is refused at start-up")
+  void nonPositiveIntervalIsRefused() {
+    assertThatThrownBy(() -> new ClusterCacheInvalidation(versions, Duration.ZERO))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   @DisplayName("a failed refresh is retried on the next poll")
   void failedRefreshIsRetried() throws Exception {
     AtomicInteger attempts = new AtomicInteger();
-    invalidation.onInvalidation(
+    invalidation.register(
         ClusterCacheInvalidation.APPLICATION_SETTINGS,
         () -> {
           if (attempts.incrementAndGet() == 1) {

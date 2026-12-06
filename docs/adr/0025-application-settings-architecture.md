@@ -42,3 +42,9 @@ own) and rebuilds its snapshot when the version moved, notifying `SettingsChange
 whose value actually changed. The OIDC client registrations follow the same way. Jobs whose effect
 cannot be undone read their setting from the database at run time (`getIntegerFresh`): the review
 purge, and likewise the review archive and the notification sweep. The contract is ADR-0067's.
+
+Polling rather than PostgreSQL `LISTEN/NOTIFY`: one query of a two-row table per interval and
+instance is cheap, needs no long-lived connection outside the pool, and cannot miss a change across
+a reconnect, so the bound holds without a second mechanism behind it. Each cache reloads on its own
+thread, so a slow OIDC discovery does not delay the settings; a provider whose row is unchanged keeps
+its registration when a rebuild fails for a moment.

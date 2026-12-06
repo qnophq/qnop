@@ -30,20 +30,26 @@ import io.qnop.service.ApplicationSettingKey;
 import io.qnop.service.ApplicationSettingsService;
 import io.qnop.service.ClusterCacheInvalidation;
 import io.qnop.service.oidc.DbClientRegistrationRepository;
+import io.qnop.service.oidc.OidcProviderService;
 import io.qnop.service.oidc.OidcRegistrationIds;
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * A change committed by another instance reaches this one within the documented bound (issue #1029,
  * ADR-0067). "Another instance" is simulated by writing the rows and bumping the version straight
- * through JDBC, exactly what that instance's transaction leaves in the shared database, so nothing
- * of this instance's own after-commit refresh can help. Requires Docker.
+ * through JDBC — exactly what that instance's transaction leaves in the shared database — rather
+ * than by starting a second application context, so nothing of this instance's own after-commit
+ * refresh can help. The writers' side (a setting saved, a provider created, a rollback) is checked
+ * against the version row itself. Requires Docker.
  */
 class ClusterCacheInvalidationIT extends AbstractIntegrationTest {
 
@@ -54,6 +60,9 @@ class ClusterCacheInvalidationIT extends AbstractIntegrationTest {
   @Autowired DbClientRegistrationRepository registrations;
   @Autowired OidcProviderRepository providers;
   @Autowired JdbcTemplate jdbc;
+  @Autowired OidcProviderService oidcProviders;
+  @Autowired ClusterCacheInvalidation invalidation;
+  @Autowired PlatformTransactionManager transactions;
 
   private static final ApplicationSettingKey KEY = ApplicationSettingKey.GENERAL_APPLICATION_NAME;
 
@@ -118,6 +127,63 @@ class ClusterCacheInvalidationIT extends AbstractIntegrationTest {
     bump(ClusterCacheInvalidation.APPLICATION_SETTINGS);
 
     within(BOUND, () -> assertThat(settings.getString(KEY)).isEqualTo(name));
+  }
+
+  private long version(String cache) {
+    return jdbc.queryForObject(
+        "SELECT version FROM cache_version WHERE cache_name = ?", Long.class, cache);
+  }
+
+  @Test
+  @DisplayName("saving a setting marks the settings stale for every instance")
+  void settingWriteBumpsTheVersion() {
+    originalName = settings.getString(KEY);
+    long before = version(ClusterCacheInvalidation.APPLICATION_SETTINGS);
+
+    settings.update(Map.of(KEY.getKey(), "Written here " + UUID.randomUUID()), null);
+
+    assertThat(version(ClusterCacheInvalidation.APPLICATION_SETTINGS)).isEqualTo(before + 1);
+  }
+
+  @Test
+  @DisplayName("creating an OIDC provider marks the registrations stale for every instance")
+  void providerWriteBumpsTheVersion() {
+    long before = version(ClusterCacheInvalidation.OIDC_PROVIDERS);
+
+    providerId =
+        oidcProviders
+            .create(
+                "Bumps " + UUID.randomUUID(),
+                "GITHUB",
+                "gh",
+                "github-test-secret",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null)
+            .id();
+
+    assertThat(version(ClusterCacheInvalidation.OIDC_PROVIDERS)).isEqualTo(before + 1);
+  }
+
+  @Test
+  @DisplayName("a mark made in a transaction that rolls back is gone with it")
+  void rolledBackMarkLeavesNoTrace() {
+    long before = version(ClusterCacheInvalidation.APPLICATION_SETTINGS);
+
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(
+            status -> {
+              invalidation.invalidate(ClusterCacheInvalidation.APPLICATION_SETTINGS);
+              status.setRollbackOnly();
+            });
+
+    assertThat(version(ClusterCacheInvalidation.APPLICATION_SETTINGS)).isEqualTo(before);
   }
 
   @Test
