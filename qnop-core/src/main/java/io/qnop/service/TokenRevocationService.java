@@ -40,11 +40,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * JWT revocation (issue #17): an explicit {@code jti} denylist (the {@code revoked_token} table,
- * fronted by a Caffeine cache to avoid a DB round-trip per request) plus bulk invalidation via
- * {@code qnop_user.password_invalidated_before} — any token issued before that instant is rejected.
- * The raw {@code jti} is SHA-256 hashed before it is cached or persisted, so a leak exposes only
- * opaque digests.
+ * JWT revocation (issue #17): an explicit {@code jti} denylist (the {@code revoked_token} table)
+ * plus bulk invalidation via {@code qnop_user.password_invalidated_before} — any token issued
+ * before that instant is rejected.
+ *
+ * <p>The denylist is fronted by a cache of <b>positive</b> answers only (issue #1026, ADR-0067): a
+ * revoked {@code jti} stays revoked, so remembering that is safe on any instance. "Not revoked" is
+ * never cached — another instance may revoke the token at any moment, and its logout must take
+ * effect everywhere on the next request, not when a cached negative answer expires. The raw {@code
+ * jti} is SHA-256 hashed before it is cached or persisted, so a leak exposes only opaque digests.
  */
 @Service
 public class TokenRevocationService {
@@ -90,8 +94,11 @@ public class TokenRevocationService {
   @Transactional(readOnly = true)
   public boolean isRevoked(String jti, String subject, Instant issuedAt) {
     String jtiHash = hashJti(jti);
-    Boolean denylisted = revokedJtiCache.get(jtiHash, revokedTokenRepository::existsByJti);
-    if (Boolean.TRUE.equals(denylisted)) {
+    if (revokedJtiCache.getIfPresent(jtiHash) != null) {
+      return true;
+    }
+    if (revokedTokenRepository.existsByJti(jtiHash)) {
+      revokedJtiCache.put(jtiHash, Boolean.TRUE);
       return true;
     }
     UUID userId;

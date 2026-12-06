@@ -186,6 +186,33 @@ class TokenRevocationServiceTest {
   }
 
   @Test
+  @DisplayName(
+      "a revocation by another instance takes effect at once, not after a cached 'no' (#1026)")
+  void revocationByAnotherInstanceIsSeenOnTheNextRequest() {
+    User user = mockUserInvalidatedAt(null);
+    when(users.findById(userId)).thenReturn(Optional.of(user));
+    // This instance has already seen the token as valid.
+    when(revokedTokens.existsByJti(anyString())).thenReturn(false);
+    assertThat(service.isRevoked("raw-jti", userId.toString(), Instant.now())).isFalse();
+
+    // Another instance revokes it: only the shared table changes, not this instance's cache.
+    when(revokedTokens.existsByJti(anyString())).thenReturn(true);
+
+    assertThat(service.isRevoked("raw-jti", userId.toString(), Instant.now())).isTrue();
+  }
+
+  @Test
+  @DisplayName("a revoked jti found in the database is cached, so later checks skip the query")
+  void revokedAnswerIsCached() {
+    when(revokedTokens.existsByJti(anyString())).thenReturn(true);
+
+    assertThat(service.isRevoked("raw-jti", userId.toString(), Instant.now())).isTrue();
+    assertThat(service.isRevoked("raw-jti", userId.toString(), Instant.now())).isTrue();
+
+    verify(revokedTokens, times(1)).existsByJti(anyString());
+  }
+
+  @Test
   @DisplayName("revokeAllForUser atomically bumps passwordInvalidatedBefore")
   void revokeAllForUserBumpsTimestamp() {
     service.revokeAllForUser(userId);
