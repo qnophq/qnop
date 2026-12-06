@@ -280,7 +280,7 @@ The proxy is spoken to over plain HTTP (`CONNECT` tunnels for `https://` destina
 
 ## One-click / template deployments
 
-- **Kubernetes**: the Helm chart `oci://ghcr.io/qnophq/charts/qnop` (source [`deploy/helm/qnop`](../deploy/helm/qnop)) installs with one command — see [KUBERNETES.md](KUBERNETES.md).
+- **Kubernetes**: the Helm chart `oci://registry-1.docker.io/qnophq/qnop` (mirrored to `oci://ghcr.io/qnophq/charts/qnop`) (source [`deploy/helm/qnop`](../deploy/helm/qnop)) installs with one command — see [KUBERNETES.md](KUBERNETES.md).
 - **Portainer**: add the raw URL of [`deploy/portainer-templates.json`](../deploy/portainer-templates.json) as an app-template source (*Settings → App Templates*); the template deploys the stack from [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) and prompts for the required secrets.
 - **Coolify**: paste [`deploy/coolify/docker-compose.yml`](../deploy/coolify/docker-compose.yml) as a Docker-Compose service. Coolify generates the passwords and auth secrets via its magic variables; only `QNOP_AUTH_ENCRYPTION_SALT` must be set manually (hex — `openssl rand -hex 32`).
 

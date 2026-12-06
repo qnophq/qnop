@@ -1,13 +1,13 @@
 # Running qnop on Kubernetes
 
-qnop ships a Helm chart (`oci://ghcr.io/qnophq/charts/qnop`, source in [`deploy/helm/qnop`](../deploy/helm/qnop); ADR-0066). It needs Kubernetes 1.29 or newer and Helm 3.8 or newer for OCI charts; CI tests it with Helm 4.3, and Helm 3.19 renders the same objects. Everything the chart sets is part of the environment contract in [DEPLOYMENT.md](DEPLOYMENT.md), which stays authoritative; this guide covers what is specific to Kubernetes.
+qnop ships a Helm chart (`oci://registry-1.docker.io/qnophq/qnop` on Docker Hub, mirrored to `oci://ghcr.io/qnophq/charts/qnop`; source in [`deploy/helm/qnop`](../deploy/helm/qnop); ADR-0066). It needs Kubernetes 1.29 or newer and Helm 3.8 or newer for OCI charts; CI tests it with Helm 4.3, and Helm 3.19 renders the same objects. Everything the chart sets is part of the environment contract in [DEPLOYMENT.md](DEPLOYMENT.md), which stays authoritative; this guide covers what is specific to Kubernetes.
 
 The chart is versioned with qnop: chart `1.4.0` installs qnop `1.4.0`.
 
 ## Quick start (evaluation)
 
 ```bash
-helm install qnop oci://ghcr.io/qnophq/charts/qnop \
+helm install qnop oci://registry-1.docker.io/qnophq/qnop \
   --namespace qnop --create-namespace \
   --set ingress.host=qnop.example.com
 ```
@@ -65,7 +65,7 @@ Start from [`examples/values-production.yaml`](../deploy/helm/qnop/examples/valu
 4. **Client addresses.** Set `auth.trustedProxyCidrs` to the pod network of your ingress controller (every proxy hop in front of qnop, nothing clients connect from). Left empty, every client appears to come from the controller and they share one login rate limit. See [Behind a reverse proxy](DEPLOYMENT.md#behind-a-reverse-proxy).
 
 ```bash
-helm install qnop oci://ghcr.io/qnophq/charts/qnop -n qnop -f values-production.yaml
+helm install qnop oci://registry-1.docker.io/qnophq/qnop -n qnop -f values-production.yaml
 ```
 
 The chart refuses a configuration the server would refuse later: a missing database host or credentials, placeholder or short secrets, a non-hex salt, a well-known store password.
@@ -137,7 +137,7 @@ With external stores, `database.existingSecret` and `objectStorage.existingSecre
 
 1. Read the release notes of every version you skip: <https://github.com/qnophq/qnop/releases>.
 2. Back up the database and the bucket **as a pair**.
-3. `helm upgrade qnop oci://ghcr.io/qnophq/charts/qnop --version <new> -n qnop -f values.yaml` with the values file you installed with. Avoid plain `--reuse-values`: it does not pick up the defaults of values a newer chart adds (Helm 3.14+ offers `--reset-then-reuse-values` for that).
+3. `helm upgrade qnop oci://registry-1.docker.io/qnophq/qnop --version <new> -n qnop -f values.yaml` with the values file you installed with. Avoid plain `--reuse-values`: it does not pick up the defaults of values a newer chart adds (Helm 3.14+ offers `--reset-then-reuse-values` for that).
 
 Generated secrets are read back from the cluster, so an upgrade never changes them; a value you set explicitly (`auth.jwtSecret` …) replaces the stored one. The new pod starts next to the old one (`maxUnavailable: 0`) and applies the migrations; the Liquibase lock keeps the two from migrating at once. Migrations only go forward: **downgrades are not supported** — restore the backup instead. If a pod is killed mid-migration and the next one waits on a lock that nobody holds, see the Liquibase documentation on releasing `DATABASECHANGELOGLOCK`.
 
@@ -170,15 +170,16 @@ Not yet. The OIDC login keeps its state in an in-memory session, settings are ca
 
 ## Publishing (maintainers)
 
-`release.yml` packages the chart with the release version, pushes it to `oci://ghcr.io/qnophq/charts/qnop`, signs it with cosign and attaches the `.tgz` to the GitHub release. Two one-time steps after the first such release:
+`release.yml` packages the chart with the release version, pushes it to Docker Hub (`oci://registry-1.docker.io/qnophq/qnop`, next to the image `qnophq/qnop-ce`) and to `oci://ghcr.io/qnophq/charts/qnop`, signs both with cosign and attaches the `.tgz` to the GitHub release. The Docker Hub push uses the same `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` secrets as the image and is skipped without them. One-time steps:
 
-- Make the `charts/qnop` package on GHCR **public**, or anonymous `helm install` fails with `unauthorized`.
-- Register the repository on Artifact Hub, put its ID into [`deploy/helm/artifacthub-repo.yml`](../deploy/helm/artifacthub-repo.yml) and push that file with the `oras` command it contains.
+- **Docker Hub:** Helm names the repository after the chart, so the chart lands in `qnophq/qnop`. Create that repository as **public** (or let the first push create it) and make sure the token in `DOCKERHUB_TOKEN` may push to it — a token scoped to `qnop-ce` alone makes the release fail at this step, after the image is out.
+- **GHCR:** after the first release, make the `charts/qnop` package **public**, or anonymous installs from there fail with `unauthorized`.
+- **Artifact Hub:** register the repository, put its ID into [`deploy/helm/artifacthub-repo.yml`](../deploy/helm/artifacthub-repo.yml) and push that file with the `oras` command it contains.
 
 Verify a chart's signature with:
 
 ```bash
-cosign verify ghcr.io/qnophq/charts/qnop:<version> \
+cosign verify docker.io/qnophq/qnop:<version> \
   --certificate-identity-regexp '^https://github.com/qnophq/qnop/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

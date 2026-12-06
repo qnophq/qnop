@@ -5,7 +5,7 @@
 {{ template "chart.description" . }}
 
 ```bash
-helm install qnop oci://ghcr.io/qnophq/charts/qnop \
+helm install qnop oci://registry-1.docker.io/qnophq/qnop \
   --namespace qnop --create-namespace \
   --set ingress.host=qnop.example.com
 ```

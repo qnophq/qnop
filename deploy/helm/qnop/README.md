@@ -5,7 +5,7 @@
 qnop (Qualified Notes on Papers) — document review for PDF and DOCX, Community edition. One container serves the REST API and the web UI; PostgreSQL and S3-compatible object storage hold the state.
 
 ```bash
-helm install qnop oci://ghcr.io/qnophq/charts/qnop \
+helm install qnop oci://registry-1.docker.io/qnophq/qnop \
   --namespace qnop --create-namespace \
   --set ingress.host=qnop.example.com
 ```

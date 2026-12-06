@@ -4,7 +4,7 @@
 # Production starting point (docs/KUBERNETES.md): external PostgreSQL and S3, every secret
 # from a Secret you manage, TLS through cert-manager, no bundled stores.
 #
-#   helm install qnop oci://ghcr.io/qnophq/charts/qnop -n qnop -f values-production.yaml
+#   helm install qnop oci://registry-1.docker.io/qnophq/qnop -n qnop -f values-production.yaml
 #
 # Create these Secrets first (names are examples):
 #   qnop-auth      jwt-secret, encryption-key (openssl rand -base64 48),

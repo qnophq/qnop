@@ -65,7 +65,7 @@ placeholder appVersion `0.0.0-source`, which names no published image.
 {{- else }}
 {{- $tag := include "qnop.imageTag" . }}
 {{- if eq $tag "0.0.0-source" }}
-{{- fail "This chart comes from a source checkout and names no published image. Set image.tag (e.g. --set image.tag=1.3.0) or install the released chart from oci://ghcr.io/qnophq/charts/qnop." }}
+{{- fail "This chart comes from a source checkout and names no published image. Set image.tag (e.g. --set image.tag=1.3.0) or install the released chart from oci://registry-1.docker.io/qnophq/qnop." }}
 {{- end }}
 {{- printf "%s:%s" .Values.image.repository $tag }}
 {{- end }}

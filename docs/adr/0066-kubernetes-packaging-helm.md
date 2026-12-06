@@ -32,7 +32,9 @@ passes through `extraEnv`.
   when it packages the chart. A chart fixed between releases ships with the next release.
 - A source checkout therefore names no published image. The chart **refuses to render** without an
   explicit `image.tag` (or digest) rather than pull a tag that does not exist.
-- The packaged chart is pushed as an **OCI artifact** to `oci://ghcr.io/qnophq/charts/qnop`, signed
+- The packaged chart is pushed as an **OCI artifact** to Docker Hub (`oci://registry-1.docker.io/qnophq/qnop`, next to
+  the image `qnophq/qnop-ce`; the repository must carry the chart's name) and to GHCR
+  (`oci://ghcr.io/qnophq/charts/qnop`), each signed
   keyless with cosign under the release workflow's identity like the image, and attached to the
   GitHub release. The Artifact Hub listing is a one-time maintainer step (`deploy/helm/artifacthub-repo.yml`).
 - Renovate's `helm-values` manager keeps the image digests in `values.yaml` current, except
