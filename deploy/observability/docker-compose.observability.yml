@@ -8,7 +8,8 @@
 #
 # It gives qnop a management port (8081) that is reachable inside the compose network only, and
 # has Prometheus scrape it there. Nothing of this is published to the host except Grafana, on
-# loopback. /actuator/health moves to that port too: a probe of your own on 8080 must follow.
+# loopback. /actuator/health (and /actuator/health/readiness) move to that port too: a probe of
+# your own on 8080 must follow.
 #
 # Set GRAFANA_ADMIN_PASSWORD before the first start; there is no default.
 

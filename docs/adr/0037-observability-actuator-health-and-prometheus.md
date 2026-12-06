@@ -21,3 +21,13 @@ The server already boots with Spring Boot Actuator and exposes `/actuator/health
 - Operators get queue depth, staleness, and failure counts both as a health signal and as Prometheus time series, with no new infrastructure.
 - Metrics are not anonymously readable; a scrape needs an admin credential (or a future dedicated management port / network policy).
 - **Deferred:** extraction/processing latency histograms — they need a metrics seam into the extraction handler in `qnop-core` (a Micrometer dependency there) and are a clean follow-up now that the registry is in place. Tracked as the remaining part of issue #348.
+
+## Amendment (2026-12-06, #1027): probes use the groups; a management port exists
+
+Container and orchestrator probes use `/actuator/health/liveness` and `/actuator/health/readiness`,
+not the aggregate: the compose health checks, the Docker Hub README and the Helm chart (ADR-0066).
+The groups keep their defaults — the availability states only, without the job queue and without
+PostgreSQL or the object store, which every instance shares — so one stuck job or a database outage
+does not take every instance out of rotation at once (ADR-0067). The aggregate keeps the job queue
+for people and alerting. The "no separate management port" of the decision above no longer holds:
+`QNOP_MANAGEMENT_PORT` moves Actuator, the probe groups included, to its own port (ADR-0065).

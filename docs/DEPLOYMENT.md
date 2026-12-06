@@ -117,7 +117,7 @@ docker compose exec qnop sh -c 'cat /tmp/qnop-bootstrap-*/admin-password.txt'
 
 ## Health & operations
 
-- **Health**: `GET /actuator/health` and its groups `/actuator/health/liveness` and `/actuator/health/readiness` are anonymous. Point orchestrator probes at the two groups: the aggregate also reports cluster-wide state such as a stuck job, which must not restart or unready an instance. All other actuator endpoints require an ADMIN bearer token, except the metrics scrape where you opt in (see [Metrics](#metrics)).
+- **Health**: `GET /actuator/health` and its groups `/actuator/health/liveness` and `/actuator/health/readiness` are anonymous. Point orchestrator probes at the two groups: the aggregate also reports cluster-wide state such as a stuck job, which must not restart or unready an instance. The groups report the instance itself (started, not shutting down) and deliberately leave out PostgreSQL and the object store, which every instance shares: an outage of either shows as failing requests and in the aggregate, not as every instance leaving the load balancer at once. All other actuator endpoints require an ADMIN bearer token, except the metrics scrape where you opt in (see [Metrics](#metrics)).
 - **Version**: `GET /api/v1/config` reports the running version and edition.
 - **JVM flags**: pass them in `JAVA_TOOL_OPTIONS`. The image's Java launcher ignores `JDK_JAVA_OPTS`, which earlier versions of this guide recommended. The image starts the JVM with `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` on its command line, which wins over a percentage in `JAVA_TOOL_OPTIONS`; to size the heap, set `-Xmx` (for example `-Xmx1536m`), which takes precedence. With the `-office` variant, leave room below the container's memory limit for the LibreOffice processes. The image runs as a non-root user.
 - **TLS**: terminate TLS at a reverse proxy and set `QNOP_HTTP_FORWARD_HEADERS_STRATEGY=framework`. The refresh cookie is `Secure` — plain-HTTP deployments are for local evaluation only.
@@ -131,7 +131,7 @@ By default the scrape needs an ADMIN access token, which is short-lived and so o
 
 **A management port (preferred).** Set `QNOP_MANAGEMENT_PORT` (for example `8081`). Actuator then listens on that port instead of the application port, and a scrape arriving there needs no credential. **Do not publish this port**: keep it on the internal network, reachable by Prometheus and your orchestrator's probes only.
 
-`/actuator/health` moves with it, so **every health check must follow**, or the instance is reported unhealthy. `deploy/docker-compose.yml` does this by itself. The other templates (`deploy/aws-demo`, `deploy/coolify`, `deploy/portainer-templates.json`) and your own load-balancer or Kubernetes probes hard-code port 8080 and need the new port.
+`/actuator/health`, with its `liveness` and `readiness` groups, moves with it, so **every health check must follow**, or the instance is reported unhealthy. `deploy/docker-compose.yml` does this by itself. The other templates (`deploy/aws-demo`, `deploy/coolify`, `deploy/portainer-templates.json`) and your own load-balancer or Kubernetes probes hard-code port 8080 and need the new port.
 
 ```yaml
 # prometheus.yml
