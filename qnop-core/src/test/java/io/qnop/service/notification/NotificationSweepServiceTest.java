@@ -72,7 +72,8 @@ class NotificationSweepServiceTest {
   }
 
   private void retainDays(int days) {
-    when(settings.getInteger(ApplicationSettingKey.NOTIFICATIONS_RETAIN_DAYS)).thenReturn(days);
+    when(settings.getIntegerFresh(ApplicationSettingKey.NOTIFICATIONS_RETAIN_DAYS))
+        .thenReturn(days);
   }
 
   @Test

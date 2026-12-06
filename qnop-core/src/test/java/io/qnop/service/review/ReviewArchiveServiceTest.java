@@ -75,7 +75,7 @@ class ReviewArchiveServiceTest {
 
   @Test
   void retentionZeroDisablesTheSweep() {
-    when(settings.getInteger(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(0);
+    when(settings.getIntegerFresh(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(0);
 
     service().archiveOnce(false);
 
@@ -86,7 +86,7 @@ class ReviewArchiveServiceTest {
 
   @Test
   void dryRunCountsButArchivesNothing() {
-    when(settings.getInteger(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(90);
+    when(settings.getIntegerFresh(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(90);
     when(documents.countByArchivedAtIsNullAndClosedAtBefore(any())).thenReturn(3L);
 
     service().archiveOnce(true);
@@ -98,7 +98,7 @@ class ReviewArchiveServiceTest {
 
   @Test
   void sweepArchivesEligibleReviewsWithASystemActor() {
-    when(settings.getInteger(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(90);
+    when(settings.getIntegerFresh(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(90);
     Document a = closed(WorkflowState.FINALIZED);
     Document b = closed(WorkflowState.CANCELLED);
     when(documents.findByArchivedAtIsNullAndClosedAtBefore(any(), any())).thenReturn(List.of(a, b));
@@ -120,7 +120,7 @@ class ReviewArchiveServiceTest {
 
   @Test
   void sweepDoesNothingWhenNoneEligible() {
-    when(settings.getInteger(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(90);
+    when(settings.getIntegerFresh(ApplicationSettingKey.REVIEW_ARCHIVE_AFTER_DAYS)).thenReturn(90);
     when(documents.findByArchivedAtIsNullAndClosedAtBefore(any(), any())).thenReturn(List.of());
 
     service().archiveOnce(false);

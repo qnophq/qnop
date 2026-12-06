@@ -1,0 +1,39 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Cluster-wide cache invalidation (issue #1029, ADR-0067). One row per cache that
+# every instance keeps in memory; a writer bumps the version in its own
+# transaction, and every instance polls the versions and reloads a cache whose
+# version moved. A NEW changeset — shipped changesets are immutable.
+databaseChangeLog:
+  - changeSet:
+      id: 0045-cache-version
+      author: qnop
+      comment: cache_version for cluster-wide cache invalidation (issue #1029).
+      changes:
+        - createTable:
+            tableName: cache_version
+            columns:
+              - column:
+                  name: cache_name
+                  type: VARCHAR(64)
+                  constraints: { primaryKey: true, primaryKeyName: pk_cache_version }
+              - column:
+                  name: version
+                  type: BIGINT
+                  defaultValueNumeric: 0
+                  constraints: { nullable: false }
+        - insert:
+            tableName: cache_version
+            columns:
+              - column: { name: cache_name, value: application-settings }
+              - column: { name: version, valueNumeric: 0 }
+        - insert:
+            tableName: cache_version
+            columns:
+              - column: { name: cache_name, value: oidc-providers }
+              - column: { name: version, valueNumeric: 0 }
+      # Liquibase cannot reverse the inserts on its own; dropping the table undoes the whole set.
+      rollback:
+        - dropTable:
+            tableName: cache_version

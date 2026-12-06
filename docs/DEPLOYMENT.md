@@ -96,6 +96,7 @@ Generate a new key (`openssl rand -base64 48`; optionally a new salt with `opens
 | `QNOP_MANAGEMENT_PORT` | *(blank)* | Serve Actuator (health, metrics) on its own port; see [Metrics](#metrics) |
 | `QNOP_METRICS_SCRAPE_TOKEN` | *(blank)* | Long-lived bearer token for a Prometheus scrape (≥ 32 chars); see [Metrics](#metrics) |
 | `QNOP_HTTP_SHUTDOWN_GRACE` | `30s` | Graceful-shutdown drain window (align your orchestrator's stop grace period) |
+| `QNOP_CLUSTER_INVALIDATION_POLL_INTERVAL` | `PT2S` | How often each instance checks whether another instance changed an application setting or an OIDC provider; a change reaches every instance within this interval plus the time to reload (OIDC discovery included) |
 | `QNOP_ATTACHMENTS_MAX_IMAGE_MEGAPIXELS` | `50` | Image attachments larger than this (or 32768 px per side), or whose size cannot be read, are stored download-only: linked, never shown inline or embedded in exports |
 | `QNOP_HTTP_CLIENT_PROXY_HOST` / `_PORT` / `_NON_PROXY_HOSTS` | *(unset)* | Explicit egress proxy for OIDC and usage-tracking requests — a weaker mode; see [Outbound proxy](#outbound-proxy-oidc-and-usage-tracking) |
 | `QNOP_AUTH_OIDC_FRONTEND_BASE_URL` | *(empty)* | Public base URL the OIDC login flow redirects back to, when it differs from the request origin |

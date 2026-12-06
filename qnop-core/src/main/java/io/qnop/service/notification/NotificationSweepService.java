@@ -93,7 +93,7 @@ public class NotificationSweepService {
    * already did. In {@code dryRun} mode it reports what it would delete and changes nothing.
    */
   public String sweepOnce(boolean dryRun) {
-    int retainDays = settings.getInteger(ApplicationSettingKey.NOTIFICATIONS_RETAIN_DAYS);
+    int retainDays = settings.getIntegerFresh(ApplicationSettingKey.NOTIFICATIONS_RETAIN_DAYS);
     if (retainDays <= 0) {
       log.info("Notification pruning is disabled (notifications.retain_days={}).", retainDays);
       return "Pruning is disabled (notifications.retain_days=" + retainDays + ")";

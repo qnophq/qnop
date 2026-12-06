@@ -27,11 +27,14 @@ import static org.mockito.Mockito.when;
 import io.qnop.entity.OidcProvider;
 import io.qnop.entity.OidcProviderType;
 import io.qnop.repository.OidcProviderRepository;
+import io.qnop.service.ClusterCacheInvalidation;
 import io.qnop.service.http.HttpClientProperties;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
@@ -49,7 +52,8 @@ class DbClientRegistrationRepositoryTest {
           denyPrivate,
           new OidcDiscoveryClient(
               new OidcHttpTransport(
-                  denyPrivate, new HttpClientProperties(null, null, null, null, null, null))));
+                  denyPrivate, new HttpClientProperties(null, null, null, null, null, null))),
+          mock(ClusterCacheInvalidation.class));
 
   @Test
   @DisplayName(
@@ -98,6 +102,39 @@ class DbClientRegistrationRepositoryTest {
     repository.refresh();
 
     assertThat(repository.findByRegistrationId(OidcRegistrationIds.of(github.getId()))).isNotNull();
+  }
+
+  @Test
+  @DisplayName("a failed rebuild keeps an unchanged provider's registration (issue #1029)")
+  void failedRebuildKeepsUnchangedRegistration() {
+    OidcProvider github = enabledGithubProvider("secret");
+    ReflectionTestUtils.setField(github, "updatedAt", Instant.parse("2026-12-01T10:00:00Z"));
+    when(providers.findAll()).thenReturn(List.of(github));
+    repository.refresh();
+    String id = OidcRegistrationIds.of(github.getId());
+    ClientRegistration before = repository.findByRegistrationId(id);
+    assertThat(before).isNotNull();
+
+    // The same row, but building it fails this time (as a discovery timeout would).
+    ReflectionTestUtils.setField(github, "clientId", null);
+    repository.refresh();
+
+    assertThat(repository.findByRegistrationId(id)).isSameAs(before);
+  }
+
+  @Test
+  @DisplayName("a failed rebuild of a changed provider drops its registration, as before")
+  void failedRebuildOfChangedProviderDrops() {
+    OidcProvider github = enabledGithubProvider("secret");
+    ReflectionTestUtils.setField(github, "updatedAt", Instant.parse("2026-12-01T10:00:00Z"));
+    when(providers.findAll()).thenReturn(List.of(github));
+    repository.refresh();
+
+    ReflectionTestUtils.setField(github, "clientId", null);
+    ReflectionTestUtils.setField(github, "updatedAt", Instant.parse("2026-12-01T10:05:00Z"));
+    repository.refresh();
+
+    assertThat(repository.findByRegistrationId(OidcRegistrationIds.of(github.getId()))).isNull();
   }
 
   private static OidcProviderRepository.StoredClientSecret stored(UUID id) {
