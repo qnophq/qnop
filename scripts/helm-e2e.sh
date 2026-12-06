@@ -56,8 +56,15 @@ forward() {
   [ -n "$PF_PID" ] && kill "$PF_PID" 2>/dev/null || true
   kubectl -n "$NS" port-forward "service/${RELEASE}" "${LOCAL_PORT}:8080" >"$WORKDIR/pf.log" 2>&1 &
   PF_PID=$!
+  # Wait for this port-forward itself: if the local port is taken, kubectl exits, and a
+  # readiness check alone would pass against whatever already listens there.
   for _ in $(seq 1 30); do
-    curl -sf -o /dev/null "${BASE_URL}/actuator/health/readiness" && return 0
+    kill -0 "$PF_PID" 2>/dev/null ||
+      fail "port-forward to service/${RELEASE} exited (local port ${LOCAL_PORT} taken?): $(cat "$WORKDIR/pf.log")"
+    if grep -q '^Forwarding from' "$WORKDIR/pf.log" &&
+      curl -sf -o /dev/null "${BASE_URL}/actuator/health/readiness"; then
+      return 0
+    fi
     sleep 1
   done
   fail "port-forward to service/${RELEASE} did not come up: $(cat "$WORKDIR/pf.log")"

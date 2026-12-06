@@ -117,9 +117,8 @@ objectStorage:
 
 http:
   # -- `framework` lets X-Forwarded-Proto/Host from the ingress drive scheme and host
-  # (Secure cookies, redirects). Set `none` only if clients reach the pods directly. Until
-  # issue #1019 is fixed, `framework` lets a caller that reaches the pods without the ingress
-  # pick the address the per-IP rate limits key on; `networkPolicy.enabled` closes that path.
+  # (Secure cookies, redirects). Set `none` only if clients reach the pods directly. Avoid
+  # `native`: Tomcat then trusts its own proxy list, not `auth.trustedProxyCidrs` (#1021).
   forwardHeadersStrategy: framework
   # -- Graceful-shutdown drain window (QNOP_HTTP_SHUTDOWN_GRACE, seconds).
   shutdownGraceSeconds: 30

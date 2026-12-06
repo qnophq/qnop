@@ -28,7 +28,7 @@ FIRST LOGIN — user `admin`
 
   or, while that pod runs:
 
-  kubectl -n {{ .Release.Namespace }} exec deployment/{{ $fullname }} -- sh -c 'cat /tmp/qnop-bootstrap-*/admin-password.txt /tmp/qnop-admin-password.txt 2>/dev/null'
+  kubectl -n {{ .Release.Namespace }} exec deployment/{{ $fullname }} -- sh -c 'cat /tmp/qnop-bootstrap-*/admin-password.txt 2>/dev/null || cat /tmp/qnop-admin-password.txt'
 {{- end }}
 {{- if or .Values.postgresql.enabled .Values.minio.enabled }}
 
