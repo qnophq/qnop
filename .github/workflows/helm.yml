@@ -21,7 +21,9 @@ on:
     branches: [main]
     paths:
       - deploy/helm/**
+      - deploy/Dockerfile
       - scripts/helm-*.sh
+      - scripts/smoke-office.sh
       - .github/workflows/helm.yml
   schedule:
     - cron: '17 4 * * 1'
@@ -77,7 +79,7 @@ jobs:
       - name: Build the branch image (office variant)
         run: |
           ./gradlew --no-daemon -x test :qnop-app:bootJar -PembedUi
-          JAR="$(ls qnop-app/build/libs/*.jar | grep -v -- '-plain' | grep -v -- '-sources')"
+          JAR="$(find qnop-app/build/libs -name 'qnop-app-*.jar' ! -name '*-plain.jar' ! -name '*-sources.jar')"
           mkdir -p deploy/context
           cp "$JAR" deploy/context/app.jar
           docker build --target office -t qnop-ce:e2e-office -f deploy/Dockerfile deploy/context

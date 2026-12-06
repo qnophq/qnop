@@ -61,7 +61,7 @@ Open `http://localhost:8080`, log in, change the password.
 
 - **Health**: `GET /actuator/health` (anonymous) for load-balancer/orchestrator probes.
 - **Version**: `GET /api/v1/config` reports the running version and edition.
-- **JVM flags**: extend via `JDK_JAVA_OPTS`; the image runs as a non-root user.
+- **JVM flags**: pass them in `JAVA_TOOL_OPTIONS` (the launcher ignores `JDK_JAVA_OPTS`); size the heap with `-Xmx`. The image runs as a non-root user.
 - **TLS**: terminate at a reverse proxy and set `QNOP_HTTP_FORWARD_HEADERS_STRATEGY=framework`.
 
 The full environment contract, backup and upgrade notes live in the [deployment guide](https://github.com/qnophq/qnop/blob/main/docs/DEPLOYMENT.md).

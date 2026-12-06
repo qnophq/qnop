@@ -19,7 +19,7 @@ image:
   # -- Defaults to the chart's appVersion. Required when installing from a source checkout.
   tag: ""
   # -- `office` selects the image variant with headless LibreOffice (tag suffix `-office`,
-  # issue #1017): DOCX ingest and the PDF annotation export work. Empty = the plain image,
+  # issue #1017, published since 1.4.0): DOCX ingest and the PDF annotation export work. Empty = the plain image,
   # which accepts PDF only. Size the memory limit for `office.maxConcurrent` conversions and
   # read docs/DEPLOYMENT.md, "Office converter isolation". Ignored when `digest` is set.
   variant: ""
@@ -166,8 +166,9 @@ metrics:
     labels: {}
 
 jvm:
-  # -- Extra JVM flags (JDK_JAVA_OPTS). The image already sets MaxRAMPercentage=75 and
-  # ExitOnOutOfMemoryError.
+  # -- Extra JVM flags (JAVA_TOOL_OPTIONS). The image sets MaxRAMPercentage=75 and
+  # ExitOnOutOfMemoryError on its command line, which wins over a percentage here: cap the
+  # heap with `-Xmx`, e.g. `-Xmx1536m` to leave room for LibreOffice in the office variant.
   extraOpts: ""
 
 # -- Extra environment variables for the qnop container (any of docs/DEPLOYMENT.md).
