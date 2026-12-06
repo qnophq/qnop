@@ -83,6 +83,7 @@ Two refinement conventions (see the 2026-07-16 amendment to [ADR-0001](0001-reco
 | [0064](0064-team-membership-consent.md) | Team-membership consent — leads invite, only admins grant LEAD | Accepted |
 | [0065](0065-metrics-conventions-and-scrape-access.md) | Metrics: conventions, cost of a scrape, and who may read it | Accepted |
 | [0066](0066-kubernetes-packaging-helm.md) | Kubernetes packaging via a Helm chart | Accepted |
+| [0067](0067-multi-instance-operation.md) | Multi-instance operation | Accepted |
 
 ## Template
 
