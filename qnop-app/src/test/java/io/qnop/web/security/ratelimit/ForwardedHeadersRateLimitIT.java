@@ -40,7 +40,13 @@ import org.springframework.test.context.TestPropertySource;
  * client that sends a different header value on every attempt must still land in one bucket,
  * because the trusted-proxy list is empty and the connection comes from loopback. Requires Docker.
  */
-@TestPropertySource(properties = "server.forward-headers-strategy=framework")
+// An hour-long login window: the default 60 s refills a token every 6 s, so a slow runner could
+// let the eleventh attempt through and fail the test for the wrong reason.
+@TestPropertySource(
+    properties = {
+      "server.forward-headers-strategy=framework",
+      "qnop.auth.rate-limit.login.window-seconds=3600"
+    })
 class ForwardedHeadersRateLimitIT extends AbstractIntegrationTest {
 
   private static final int LOGIN_LIMIT = 10;

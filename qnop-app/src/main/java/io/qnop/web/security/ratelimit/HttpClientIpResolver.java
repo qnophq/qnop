@@ -64,7 +64,9 @@ import org.springframework.stereotype.Component;
  * framework}, Spring's {@code ForwardedHeaderFilter} wraps the request, replaces its remote address
  * with a forwarded value and hides the header — read through that wrapper, the trust list would be
  * checked against an address the client chose. With {@code native}, Tomcat's {@code RemoteIpValve}
- * applies its own trust rules before any wrapper exists, so the unwrapped request reflects them.
+ * rewrites the container's own request before any filter runs, so even the unwrapped request
+ * carries the address Tomcat chose — under Tomcat's {@code server.tomcat.remoteip.internal-proxies}
+ * (by default every private, loopback, CGNAT and link-local range), not under this class's list.
  *
  * <p>Several {@code X-Forwarded-For} header lines are joined in order, as RFC 7230 §3.2.2 allows.
  * Operators behind a reverse proxy MUST set {@code qnop.auth.rate-limit.trusted-proxy-cidrs} to the
