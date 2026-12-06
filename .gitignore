@@ -32,3 +32,6 @@ qnop-ui/.vite/
 /*.pdf
 /*.csv
 .playwright-mcp/
+
+# Build context of deploy/Dockerfile (CI and scripts/helm-e2e.sh stage the boot jar here)
+deploy/context/

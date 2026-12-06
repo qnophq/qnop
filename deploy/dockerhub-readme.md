@@ -24,7 +24,10 @@
 |---|---|
 | `latest` | Latest stable release (semver, no pre-release) |
 | `1.0.0`, `1.0` | Specific versions and minor aliases |
-| `main`, `sha-*` | Rolling development build of the `main` branch (on [GHCR only](https://github.com/qnophq/qnop/pkgs/container/qnop-ce)) |
+| `latest-office`, `1.4.0-office`, `1.4-office` | The same releases **with headless LibreOffice**: DOCX ingest and the PDF annotation export (since 1.4.0) |
+| `main`, `sha-*` (and `-office`) | Rolling development build of the `main` branch (on [GHCR only](https://github.com/qnophq/qnop/pkgs/container/qnop-ce)) |
+
+The plain tags accept **PDF only**. The `-office` tags add about 500 MB and run LibreOffice on uploaded documents; read the [office converter isolation](https://github.com/qnophq/qnop/blob/main/docs/DEPLOYMENT.md#office-converter-isolation) guidance before you use them.
 
 Multi-architecture: `linux/amd64`, `linux/arm64`.
 
@@ -58,7 +61,7 @@ Open `http://localhost:8080`, log in, change the password.
 
 - **Health**: `GET /actuator/health` (anonymous) for load-balancer/orchestrator probes.
 - **Version**: `GET /api/v1/config` reports the running version and edition.
-- **JVM flags**: extend via `JDK_JAVA_OPTS`; the image runs as a non-root user.
+- **JVM flags**: pass them in `JAVA_TOOL_OPTIONS` (the launcher ignores `JDK_JAVA_OPTS`); size the heap with `-Xmx`. The image runs as a non-root user.
 - **TLS**: terminate at a reverse proxy and set `QNOP_HTTP_FORWARD_HEADERS_STRATEGY=framework`.
 
 The full environment contract, backup and upgrade notes live in the [deployment guide](https://github.com/qnophq/qnop/blob/main/docs/DEPLOYMENT.md).

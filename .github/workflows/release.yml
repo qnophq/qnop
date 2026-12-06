@@ -168,6 +168,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Build both variants for both platforms before either is pushed (issue #1017): a
+      # failing office build must not leave the plain tags published without their
+      # signatures, chart and release. The push steps below reuse this build cache.
+      - name: Build the plain image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/context
+          file: deploy/Dockerfile
+          target: ce
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the office variant (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/context
+          file: deploy/Dockerfile
+          target: office
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Extract Docker image metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
@@ -193,6 +218,7 @@ jobs:
         with:
           context: deploy/context
           file: deploy/Dockerfile
+          target: ce
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -203,20 +229,61 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # The office variant (issue #1017): the same image plus headless LibreOffice for DOCX
+      # ingest and the PDF export, as <version>-office, <major>.<minor>-office and
+      # latest-office. `onlatest` keeps the suffix on `latest`, so this build never
+      # overwrites the plain image's `latest`.
+      - name: Extract Docker image metadata (office variant)
+        id: meta-office
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: |
+            ghcr.io/qnophq/qnop-ce
+            ${{ steps.dockerhub.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          flavor: |
+            latest=auto
+            suffix=-office,onlatest=true
+          labels: |
+            org.opencontainers.image.title=qnop-ce (office)
+            org.opencontainers.image.description=Qualified Notes on Papers — enterprise document review (Community edition, API + embedded web UI), with headless LibreOffice for DOCX ingest and the PDF export.
+            org.opencontainers.image.source=https://github.com/qnophq/qnop
+            org.opencontainers.image.licenses=AGPL-3.0-only
+
+      - name: Build and push image (office variant)
+        id: build-office
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/context
+          file: deploy/Dockerfile
+          target: office
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-office.outputs.tags }}
+          labels: ${{ steps.meta-office.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
       # Sign by digest (never by tag), once per registry the image went to.
-      - name: Sign the image
+      - name: Sign the images
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_DIGESTS: ${{ steps.build.outputs.digest }} ${{ steps.build-office.outputs.digest }}
           DOCKERHUB_IMAGE: ${{ steps.dockerhub.outputs.image }}
         run: |
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected image digest '$DIGEST'"; exit 1; }
-          cosign sign --yes "ghcr.io/qnophq/qnop-ce@${DIGEST}"
-          if [ -n "$DOCKERHUB_IMAGE" ]; then
-            cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
-          fi
+          for DIGEST in $IMAGE_DIGESTS; do
+            [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected image digest '$DIGEST'"; exit 1; }
+            cosign sign --yes "ghcr.io/qnophq/qnop-ce@${DIGEST}"
+            if [ -n "$DOCKERHUB_IMAGE" ]; then
+              cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
+            fi
+          done
 
       # Push the chart packaged above, once the image it names is published, and sign it.
       - name: Push the Helm chart

@@ -57,8 +57,8 @@ only over HTTPS (or on localhost). Enable ingress.tls for anything beyond a quic
 NOTE: the NetworkPolicy admits no scraper to the metrics endpoint, so Prometheus scrapes are
 dropped. List Prometheus in networkPolicy.{{ ternary "managementFrom" "ingressFrom" (not (empty .Values.management.port)) }}.
 {{- end }}
-{{- if eq .Values.image.repository "docker.io/qnophq/qnop-ce" }}
+{{- if and (eq .Values.image.repository "docker.io/qnophq/qnop-ce") (ne .Values.image.variant "office") (not .Values.image.digest) }}
 
-DOCX: the released image has no LibreOffice, so this instance accepts PDF only. See
-docs/KUBERNETES.md, "DOCX support".
+DOCX: the plain image has no LibreOffice, so this instance accepts PDF only. For DOCX ingest
+and the PDF export, set image.variant=office (docs/KUBERNETES.md, "DOCX support").
 {{- end }}

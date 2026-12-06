@@ -228,8 +228,9 @@ spec:
             - name: {{ printf "QNOP_LIMITS_%s" ($name | snakecase | upper) }}
               value: {{ $value | toString | quote }}
             {{- end }}
-            - name: JDK_JAVA_OPTS
-              {{- /* PDFBox caches its font index under user.home, which is read-only here. */}}
+            {{- /* JAVA_TOOL_OPTIONS, not JDK_JAVA_OPTS: the image's launcher ignores the latter.
+                   PDFBox caches its font index under user.home, which is read-only here. */}}
+            - name: JAVA_TOOL_OPTIONS
               value: {{ printf "-Dpdfbox.fontcache=/tmp %s" .Values.jvm.extraOpts | trim | quote }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

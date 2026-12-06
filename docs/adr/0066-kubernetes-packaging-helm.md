@@ -95,10 +95,9 @@ egress restriction is a separate opt-in because SMTP and OIDC destinations are d
 
 ### DOCX
 
-The released image has no LibreOffice (`deploy/Dockerfile`), so the chart's default install accepts
-PDF only and says so in `NOTES.txt`. Publishing an image variant with LibreOffice is a release
-pipeline change of its own and is tracked in #1017; until then `image.repository` selects any image
-that has it.
+The plain release image has no LibreOffice, so the chart's default install accepts PDF only and says
+so in `NOTES.txt`. `image.variant: office` selects the `-office` variant of the same release, which
+has it (#1017, ADR-0040 amendment). The default stays plain, for the reasons recorded there.
 
 ### Quality gates
 

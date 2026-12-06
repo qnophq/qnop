@@ -70,3 +70,31 @@ The SPA policy above allowed inline styles (`style-src 'self' 'unsafe-inline'`) 
 **Parity.** `vite dev` enforces `style-src 'self' 'nonce-…'` with a per-start nonce; `vite preview` — what the Playwright suite drives — serves `index.html` per request with the full SPA policy and a fresh nonce, mirroring the backend. Both serve the same policy string: the preview's copy (`src/utils/spaCspPolicy.ts`) is checked against the Java constant by a unit test. The Playwright page fixture records `securitypolicyviolation` events (directive and blocked source) plus CSP console errors, and fails the test that caused them.
 
 **Rendered content.** Comment and annotation Markdown is rendered by react-markdown as React elements (no raw HTML, no `rehype-raw`) and sanitised with rehype-sanitize's default schema, which allows no `style` attribute; highlighting uses classes. Branding logos are `<img>` elements, so an SVG's own styles live in its image document and are not subject to the page's policy.
+
+## Amendment (2026-12-06, #1017): an office image variant
+
+**Context.** DOCX ingest and the PDF annotation export need LibreOffice (ADR-0010). The released
+image never carried it — only the source-built root `Dockerfile` did — so every deployment of a
+release accepted PDF only, while the documentation claimed otherwise.
+
+**Decision.** `deploy/Dockerfile` has two targets over one base stage: `ce`, the plain image as
+before, and `office`, the same image plus `libreoffice-writer-nogui` and `fonts-dejavu-core`
+(the packages of the root `Dockerfile`). A release publishes both into the same repository:
+`<version>`, `<major>.<minor>` and `latest` for the plain image; the same tags with `-office`
+appended for the variant (`latest-office` too: `onlatest` keeps the suffix, so the office build
+never overwrites `latest`). Both are multi-arch, carry SBOM and provenance, and are signed by
+digest like before; snapshot builds of `main` publish `main-office` and `sha-*-office`. The
+`qnop` user is pinned to uid/gid 999 (what allocation gave it before), so both variants and the
+Helm chart's `runAsUser` agree. `ce` is the last stage, so a build without `--target` still
+yields the plain image.
+
+**The plain image stays the default** for the compose file, the dashboard templates and the Helm
+chart (`image.variant: office` selects the other). The variant is about 500 MB larger and runs a
+large C++ document parser on user uploads — the least-trusted code in a deployment (ADR-0010
+amendment, docs/DEPLOYMENT.md "Office converter isolation"). Turning that on should be an
+operator's choice, and switching an existing deployment's default would change what runs on its
+next upgrade without a word. A deployment that wants DOCX changes one value or one tag.
+
+**Verification.** The Helm chart's end-to-end test builds the branch image the way a release
+does (boot jar with the embedded UI, then `--target office`) and runs `scripts/smoke-office.sh`
+against it on kind: DOCX ingest, the PDF rendition, and the PDF export.

@@ -7,6 +7,8 @@
 # upgrade notes.
 #
 # Pin the version:            QNOP_VERSION=1.0.0 docker compose up -d
+# DOCX ingest + PDF export:   QNOP_VERSION=1.4.0-office (the image variant with
+#                             LibreOffice, issue #1017; plain tags accept PDF only)
 # REQUIRED before first run:  QNOP_AUTH_JWT_SECRET and QNOP_AUTH_ENCRYPTION_KEY
 #                             (>= 32 chars, e.g. `openssl rand -base64 48`) and
 #                             QNOP_AUTH_ENCRYPTION_SALT (hex-encoded, e.g.

@@ -58,8 +58,9 @@ Kubernetes: `>=1.29.0-0`
 | httpRoute.parentRefs | list | `[]` | e.g. `[{name: shared-gateway, namespace: gateway-system}]` |
 | image.digest | string | `""` | Pins the image by digest (`sha256:…`); takes precedence over the tag. |
 | image.pullPolicy | string | `"IfNotPresent"` |  |
-| image.repository | string | `"docker.io/qnophq/qnop-ce"` | The released image (ADR-0040). It carries no LibreOffice: DOCX ingest and the PDF export are reported unavailable unless you point this at an image that has it (docs/KUBERNETES.md, "DOCX support"). |
+| image.repository | string | `"docker.io/qnophq/qnop-ce"` | The released image (ADR-0040). |
 | image.tag | string | `""` | Defaults to the chart's appVersion. Required when installing from a source checkout. |
+| image.variant | string | `""` | `office` selects the image variant with headless LibreOffice (tag suffix `-office`, issue #1017, published since 1.4.0): DOCX ingest and the PDF annotation export work. Empty = the plain image, which accepts PDF only. Size the memory limit for `office.maxConcurrent` conversions and read docs/DEPLOYMENT.md, "Office converter isolation". Ignored when `digest` is set. |
 | imagePullSecrets | list | `[]` | Secrets for pulling the image from a private registry, e.g. `[{name: regcred}]`. |
 | ingress.annotations | object | `{}` | Extra annotations. The chart adds `nginx.ingress.kubernetes.io/proxy-body-size` sized from `http.uploadLimitMb` unless you set it here. |
 | ingress.className | string | `""` | Ingress class, e.g. `nginx`, `traefik`. Empty uses the cluster default. |
@@ -69,7 +70,7 @@ Kubernetes: `>=1.29.0-0`
 | ingress.tls.enabled | bool | `false` | Serve TLS. The refresh cookie is `Secure`, so logins over plain HTTP only work for local evaluation. |
 | ingress.tls.secretName | string | `""` | Secret with the certificate (created by cert-manager when `clusterIssuer` is set). |
 | initContainers | list | `[]` | Extra init containers and sidecars. |
-| jvm.extraOpts | string | `""` | Extra JVM flags (JDK_JAVA_OPTS). The image already sets MaxRAMPercentage=75 and ExitOnOutOfMemoryError. |
+| jvm.extraOpts | string | `""` | Extra JVM flags (JAVA_TOOL_OPTIONS). The image sets MaxRAMPercentage=75 and ExitOnOutOfMemoryError on its command line, which wins over a percentage here: cap the heap with `-Xmx`, e.g. `-Xmx1536m` to leave room for LibreOffice in the office variant. |
 | limits | object | `{}` | Instance quotas, rendered as QNOP_LIMITS_<NAME>, e.g. `maxUsers: 50` (0 = unlimited). |
 | logging.format | string | `""` | Empty for plain text, `ecs`, `gelf` or `logstash` for structured JSON (QNOP_LOG_FORMAT). |
 | logging.level | string | `"INFO"` | Level of qnop's own loggers (QNOP_LOG_LEVEL_QNOP). |
