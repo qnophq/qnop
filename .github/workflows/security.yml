@@ -16,7 +16,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: security-${{ github.ref }}
+  # Per event, so a push to main never cancels the weekly scheduled scan.
+  group: security-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
@@ -174,7 +175,7 @@ jobs:
           hide-progress: 'true'
       - name: Upload image SARIF
         if: >-
-          ${{ !cancelled()
+          ${{ !cancelled() && hashFiles('trivy-image.sarif') != ''
           && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: github/codeql-action/upload-sarif@e58424170fb0262c8d7ed60a2e84b9bffe205c67 # codeql-bundle-v2.26.1
@@ -204,15 +205,19 @@ jobs:
       IMAGE: docker.io/qnophq/qnop-ce:${{ matrix.tag }}
     steps:
       # A variant that has not been released yet (latest-office before 1.4.0)
-      # is skipped, not failed.
+      # is skipped. Any other failure (rate limit, network) fails the job
+      # instead of silently skipping the gate.
       - name: Check that the tag is published
         id: published
         run: |
-          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+          if OUT=$(docker manifest inspect "$IMAGE" 2>&1 >/dev/null); then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
+          elif grep -qi 'no such manifest' <<<"$OUT"; then
             echo "::notice::$IMAGE is not published yet; skipping."
             echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Could not check $IMAGE: $OUT"
+            exit 1
           fi
       - name: Released image SARIF (fixable HIGH + CRITICAL)
         if: ${{ steps.published.outputs.exists == 'true' }}
@@ -229,17 +234,30 @@ jobs:
           exit-code: '0'
           hide-progress: 'true'
       - name: Upload released image SARIF
-        if: ${{ !cancelled() && steps.published.outputs.exists == 'true' }}
+        if: ${{ !cancelled() && steps.published.outputs.exists == 'true' && hashFiles('trivy-released.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@e58424170fb0262c8d7ed60a2e84b9bffe205c67 # codeql-bundle-v2.26.1
         with:
           sarif_file: trivy-released.sarif
           category: trivy-released-${{ matrix.tag }}
       # The gate (ADR-0040 amendment, #1023): a CRITICAL advisory with a fix
-      # available in a published image calls for a patch release that rebuilds
-      # the images. HIGH findings stay in the Security tab for the next release.
-      - name: Fail on a fixable CRITICAL advisory
-        id: gate
-        if: ${{ steps.published.outputs.exists == 'true' }}
+      # available in a published image calls for a patch release. The scans
+      # themselves exit 0, so a Trivy failure (database download, image pull)
+      # fails its own step without being mistaken for a finding.
+      - name: Fixable CRITICAL advisories (JSON)
+        if: ${{ !cancelled() && steps.published.outputs.exists == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          vuln-type: os
+          ignore-unfixed: 'true'
+          format: json
+          output: trivy-gate.json
+          severity: CRITICAL
+          exit-code: '0'
+          hide-progress: 'true'
+      - name: Fixable CRITICAL advisories (table)
+        if: ${{ !cancelled() && steps.published.outputs.exists == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
@@ -249,22 +267,33 @@ jobs:
           format: table
           output: trivy-gate.txt
           severity: CRITICAL
-          exit-code: '1'
+          exit-code: '0'
           hide-progress: 'true'
-      - name: Show the gate findings
+      - name: Fail on a fixable CRITICAL advisory
+        id: gate
         if: ${{ !cancelled() && steps.published.outputs.exists == 'true' }}
-        run: cat trivy-gate.txt 2>/dev/null || true
+        run: |
+          COUNT=$(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-gate.json)
+          cat trivy-gate.txt
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" -gt 0 ]; then
+            echo "::error::$COUNT fixable CRITICAL advisories in $IMAGE"
+            exit 1
+          fi
+      # One issue per image, kept open until the advisories are gone; each
+      # weekly run that still finds them adds a comment as a reminder.
       - name: Open or update the tracking issue
-        if: ${{ failure() && steps.gate.outcome == 'failure' }}
+        if: ${{ failure() && steps.gate.outputs.count > 0 }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          COUNT: ${{ steps.gate.outputs.count }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           TITLE="Fixable CRITICAL vulnerability in the published image $IMAGE"
           {
-            echo "The weekly image scan found a CRITICAL advisory with a fix available in \`$IMAGE\`."
-            echo "Per ADR-0040 (amendment #1023) this calls for a patch release that rebuilds the images."
+            echo "The weekly image scan found $COUNT CRITICAL advisories with a fix available in \`$IMAGE\`."
+            echo "Per ADR-0040 (amendment #1023) this calls for a release that rebuilds the images (normally a patch release)."
             echo
             echo "Scan run: $RUN_URL"
             echo
@@ -272,8 +301,8 @@ jobs:
             head -c 60000 trivy-gate.txt
             echo '```'
           } > issue-body.md
-          NUMBER=$(gh issue list --state open --search "\"$TITLE\" in:title" \
-            --json number,title --jq ".[] | select(.title == \"$TITLE\") | .number" | head -n1)
+          NUMBER=$(gh issue list --state open --label security --limit 200 --json number,title \
+            | jq -r --arg t "$TITLE" '.[] | select(.title == $t) | .number' | head -n1)
           if [ -n "$NUMBER" ]; then
             gh issue comment "$NUMBER" --body-file issue-body.md
           else

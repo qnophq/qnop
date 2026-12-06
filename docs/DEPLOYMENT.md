@@ -286,7 +286,7 @@ The proxy is spoken to over plain HTTP (`CONNECT` tunnels for `https://` destina
 The OS packages inside an image (the Temurin base image, and LibreOffice in the `-office` variant) only change when an image is built, that is with a release. qnop's CI therefore scans them (issue #1023, ADR-0040 amendment):
 
 - Every pull request and push to `main` builds both variants and scans their OS packages with Trivy. The findings go to the repository's Security tab, so a vulnerable base image or Dockerfile change is seen before it is released.
-- Once a week the published `qnophq/qnop-ce:latest` and `latest-office` images are scanned. A **CRITICAL** advisory that has a fix available leads to a **patch release** that only rebuilds the images (for example 1.4.0 → 1.4.1, no other changes); the scan opens a GitHub issue for it. **HIGH** findings with a fix ship with the next regular release.
+- Once a week the published `qnophq/qnop-ce:latest` and `latest-office` images are scanned. A **CRITICAL** advisory that has a fix available leads to a **new release** that rebuilds the images (normally a patch release, for example 1.4.0 → 1.4.1); the scan opens a GitHub issue for it. If the fix is in the Temurin base image, the release follows once the updated base image is available. **HIGH** findings with a fix ship with the next regular release.
 
 To pick these up, follow the patch releases of your `<major>.<minor>` line — or track the moving `<major>.<minor>` (`<major>.<minor>-office`) tag and pull regularly. Only the newest release line gets rebuilt. You can scan a running version yourself with `trivy image --pkg-types os --ignore-unfixed qnophq/qnop-ce:<version>`.
 

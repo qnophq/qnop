@@ -103,8 +103,8 @@ against it on kind: DOCX ingest, the PDF rendition, and the PDF export.
 
 **Context.** `security.yml` scanned the repository (`trivy fs`) and the backend's resolved runtime
 classpath (CycloneDX SBOM), but never a built image. With the office variant (#1017), a release
-image carries about 85 Debian packages, LibreOffice among them, and LibreOffice parses user
-uploads. Those packages only change when qnop is released.
+image carries about 85 more Ubuntu packages (the Temurin base is Ubuntu), LibreOffice among
+them, and LibreOffice parses user uploads. Those packages only change when qnop is released.
 
 **Decision.** Two additional scans, both of OS packages only (`vuln-type: os`; the jar's
 dependencies stay with the SBOM scan) and only of advisories with a fix (`ignore-unfixed`):
@@ -118,15 +118,26 @@ dependencies stay with the SBOM scan) and only of advisories with a fix (`ignore
   Docker Hub, the registry operators are told to pull from (the GHCR copy has the same digest but
   is not readable without a token). A tag that is not published yet is skipped. Findings go to
   the Security tab (`trivy-released-*`); a **fixable CRITICAL** finding fails the job and opens
-  (or comments on) a tracking issue. Only `linux/amd64` is scanned; both architectures are built
-  from the same Dockerfile and package versions.
+  a tracking issue, or comments on the open one each week until the advisories are gone. A
+  failing scan (database download, image pull, registry lookup) fails the job without opening an
+  issue. Only `linux/amd64` is scanned; both architectures are built from the same Dockerfile
+  and package versions.
 
-**Policy.** A fixable CRITICAL advisory in a published image triggers a **patch release that only
-rebuilds the images**: the usual "Prepare Release" run with the next patch version and no other
-changes. The rebuild picks up the current base image digest (Renovate keeps it pinned and current)
-and the current Debian packages (`apt-get install` at build time). Fixable HIGH advisories wait
-for the next regular release. Only the newest release line is rebuilt; `docs/DEPLOYMENT.md`
-"Image security updates" tells operators to follow its patch releases.
+**Policy.** A fixable CRITICAL advisory in a published image triggers a **release that rebuilds
+the images**, normally the next patch version through the usual "Prepare Release" run. What a
+rebuild fixes depends on where the package comes from:
+
+- packages the `office` target installs (`apt-get install` at build time) come in current with
+  any rebuild;
+- packages of the Temurin base image (all OS packages of the plain `ce` image, and the JRE, which
+  is not a dpkg package and so not covered by `vuln-type: os`) are fixed only once the base image
+  digest is bumped. Renovate keeps that digest pinned and current; the release waits for that bump
+  to be merged.
+
+The release is cut from `main` like every release, so it carries whatever `main` holds; when
+`main` has unreleased features, it is a minor release rather than a patch. Fixable HIGH
+advisories wait for the next regular release. Only the newest release line is rebuilt;
+`docs/DEPLOYMENT.md` "Image security updates" tells operators to follow its releases.
 
 **Rejected.** Gating pull requests on the image scan (blocks unrelated work on every new
 disclosure; the weekly gate on what is actually published is the signal that matters). Rebuilding
