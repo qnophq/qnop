@@ -27,7 +27,12 @@ import static org.mockito.Mockito.when;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.filter.ForwardedHeaderFilter;
 
 /**
  * Unit tests for the trusted-proxy client-IP resolution (ADR-0027). The spoofing defences here are
@@ -181,5 +186,40 @@ class HttpClientIpResolverTest {
 
     assertThat(resolver.resolve(request("fd00::1", "198.51.100.7, fd00::2")))
         .isEqualTo("198.51.100.7");
+  }
+
+  /** The request as a controller sees it behind Spring's ForwardedHeaderFilter (framework mode). */
+  private static HttpServletRequest throughForwardedHeaderFilter(
+      String remoteAddr, String xForwardedFor) throws Exception {
+    MockHttpServletRequest container = new MockHttpServletRequest("POST", "/api/v1/auth/login");
+    container.setRemoteAddr(remoteAddr);
+    container.addHeader("X-Forwarded-For", xForwardedFor);
+    AtomicReference<HttpServletRequest> seen = new AtomicReference<>();
+    new ForwardedHeaderFilter()
+        .doFilter(
+            container,
+            new MockHttpServletResponse(),
+            (req, res) -> seen.set((HttpServletRequest) req));
+    return seen.get();
+  }
+
+  @Test
+  @DisplayName("framework mode: a forwarded header from an untrusted peer is still ignored (#1019)")
+  void ignoresForwardedHeaderBehindForwardedHeaderFilterFromUntrustedPeer() throws Exception {
+    HttpServletRequest wrapped = throughForwardedHeaderFilter("192.0.2.7", "198.51.100.1");
+    // The filter has swapped the address the rest of the chain sees — the reason for #1019.
+    assertThat(wrapped.getRemoteAddr()).isEqualTo("198.51.100.1");
+
+    assertThat(resolver(List.of()).resolve(wrapped)).isEqualTo("192.0.2.7");
+    assertThat(resolver(List.of("10.0.0.0/8")).resolve(wrapped)).isEqualTo("192.0.2.7");
+  }
+
+  @Test
+  @DisplayName("framework mode: a trusted proxy's header is still honoured (#1019)")
+  void honoursTrustedProxyBehindForwardedHeaderFilter() throws Exception {
+    HttpServletRequest wrapped =
+        throughForwardedHeaderFilter("10.0.0.5", "203.0.113.9, 198.51.100.1, 10.0.0.4");
+
+    assertThat(resolver(List.of("10.0.0.0/8")).resolve(wrapped)).isEqualTo("198.51.100.1");
   }
 }
