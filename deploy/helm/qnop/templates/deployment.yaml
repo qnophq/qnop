@@ -1,0 +1,306 @@
+{{/*
+Copyright (c) 2026-present devtank42 GmbH
+SPDX-License-Identifier: AGPL-3.0-only
+*/}}
+{{- include "qnop.validate" . }}
+{{- $fullname := include "qnop.fullname" . -}}
+{{- $probePort := include "qnop.managementPortName" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "qnop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "qnop.serverSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "qnop.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        {{- /* Roll the pods when a chart-managed secret value changes. */}}
+        checksum/config: {{ printf "%s|%s|%s" (toJson .Values.auth) (toJson .Values.database) (toJson .Values.objectStorage) | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "qnop.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- /* Above the server's drain window plus the preStop pause, so Kubernetes never kills
+             a pod that is still finishing requests. */}}
+      terminationGracePeriodSeconds: {{ add .Values.http.shutdownGraceSeconds .Values.preStopSleepSeconds 15 }}
+      {{- if or .Values.waitForDependencies .Values.initContainers }}
+      initContainers:
+        {{- if .Values.waitForDependencies }}
+        {{- /* Wait for PostgreSQL and the object store instead of crash-looping until they
+               accept connections (the bundled ones start next to qnop). */}}
+        - name: wait-for-dependencies
+          image: {{ include "qnop.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: DB_ADDRESS
+              value: {{ printf "%s:%v" (ternary (printf "%s-postgresql" $fullname) .Values.database.host .Values.postgresql.enabled) (ternary 5432 .Values.database.port .Values.postgresql.enabled) | quote }}
+            - name: S3_ENDPOINT
+              value: {{ ternary (printf "http://%s-minio:9000" $fullname) .Values.objectStorage.endpoint .Values.minio.enabled | quote }}
+          command:
+            - bash
+            - -c
+            - |
+              wait_for() {
+                host="${1%:*}"; port="${1##*:}"
+                until (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; do
+                  echo "waiting for $host:$port"; sleep 2
+                done
+                echo "$host:$port accepts connections"
+              }
+              wait_for "$DB_ADDRESS"
+              if [ -n "$S3_ENDPOINT" ]; then
+                rest="${S3_ENDPOINT#*://}"; hostport="${rest%%/*}"
+                case "$hostport" in
+                  *:*) ;;
+                  *) if [ "${S3_ENDPOINT%%://*}" = https ]; then hostport="$hostport:443"; else hostport="$hostport:80"; fi ;;
+                esac
+                wait_for "$hostport"
+              fi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+        {{- end }}
+        {{- with .Values.initContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: qnop
+          image: {{ include "qnop.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            {{- if .Values.management.port }}
+            - name: management
+              containerPort: {{ int .Values.management.port }}
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: QNOP_DB_HOST
+              value: {{ ternary (printf "%s-postgresql" $fullname) .Values.database.host .Values.postgresql.enabled | quote }}
+            - name: QNOP_DB_PORT
+              value: {{ ternary "5432" (toString .Values.database.port) .Values.postgresql.enabled | quote }}
+            - name: QNOP_DB_NAME
+              value: {{ .Values.database.name | quote }}
+            - name: QNOP_DB_USERNAME
+              value: {{ .Values.database.username | quote }}
+            - name: QNOP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "qnop.dbSecretName" . }}
+                  key: {{ include "qnop.dbSecretKey" . }}
+            - name: QNOP_S3_ENDPOINT
+              value: {{ ternary (printf "http://%s-minio:9000" $fullname) .Values.objectStorage.endpoint .Values.minio.enabled | quote }}
+            - name: QNOP_S3_BUCKET
+              value: {{ .Values.objectStorage.bucket | quote }}
+            - name: QNOP_S3_REGION
+              value: {{ .Values.objectStorage.region | quote }}
+            - name: QNOP_S3_PATH_STYLE_ACCESS
+              value: {{ or .Values.minio.enabled .Values.objectStorage.pathStyleAccess | toString | quote }}
+            - name: QNOP_S3_AUTO_CREATE_BUCKET
+              value: {{ or .Values.minio.enabled .Values.objectStorage.autoCreateBucket | toString | quote }}
+            - name: QNOP_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "qnop.s3SecretName" . }}
+                  key: {{ include "qnop.s3AccessKeyKey" . }}
+            - name: QNOP_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "qnop.s3SecretName" . }}
+                  key: {{ include "qnop.s3SecretKeyKey" . }}
+            - name: QNOP_AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "qnop.authSecretName" . }}
+                  key: jwt-secret
+            - name: QNOP_AUTH_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "qnop.authSecretName" . }}
+                  key: encryption-key
+            - name: QNOP_AUTH_ENCRYPTION_SALT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "qnop.authSecretName" . }}
+                  key: encryption-salt
+            {{- with .Values.auth.previousEncryptionSecret }}
+            - name: QNOP_AUTH_ENCRYPTION_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: encryption-key-previous
+            - name: QNOP_AUTH_ENCRYPTION_SALT_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: encryption-salt-previous
+                  optional: true
+            {{- end }}
+            - name: QNOP_AUTH_SECRETS_WRITE_FORMAT
+              value: {{ .Values.auth.secretsWriteFormat | quote }}
+            - name: QNOP_AUTH_RATELIMIT_TRUSTEDPROXYCIDRS
+              value: {{ .Values.auth.trustedProxyCidrs | quote }}
+            {{- with .Values.admin.existingSecret }}
+            - name: QNOP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: {{ $.Values.admin.passwordKey }}
+            {{- end }}
+            {{- with include "qnop.publicUrl" . }}
+            - name: QNOP_AUTH_OIDC_FRONTEND_BASE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: QNOP_HTTP_FORWARD_HEADERS_STRATEGY
+              value: {{ .Values.http.forwardHeadersStrategy | quote }}
+            - name: QNOP_HTTP_SHUTDOWN_GRACE
+              value: {{ printf "%ds" (int .Values.http.shutdownGraceSeconds) | quote }}
+            - name: QNOP_UPLOAD_MULTIPART_LIMIT_MB
+              value: {{ .Values.http.uploadLimitMb | toString | quote }}
+            {{- with .Values.http.corsAllowedOrigins }}
+            - name: QNOP_CORS_ALLOWED_ORIGINS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.logging.format }}
+            - name: QNOP_LOG_FORMAT
+              value: {{ . | quote }}
+            {{- end }}
+            - name: QNOP_LOG_LEVEL_QNOP
+              value: {{ .Values.logging.level | quote }}
+            - name: QNOP_OFFICE_MAX_CONCURRENT
+              value: {{ .Values.office.maxConcurrent | toString | quote }}
+            - name: QNOP_OFFICE_TIMEOUT
+              value: {{ .Values.office.timeout | quote }}
+            {{- with .Values.management.port }}
+            - name: QNOP_MANAGEMENT_PORT
+              value: {{ . | toString | quote }}
+            {{- end }}
+            {{- with .Values.metrics.scrapeTokenSecret }}
+            - name: QNOP_METRICS_SCRAPE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: token
+            {{- end }}
+            {{- range $name, $value := .Values.features }}
+            - name: {{ printf "QNOP_FEATURES_%s" ($name | snakecase | upper) }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            {{- range $name, $value := .Values.limits }}
+            - name: {{ printf "QNOP_LIMITS_%s" ($name | snakecase | upper) }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            - name: JDK_JAVA_OPTS
+              {{- /* PDFBox caches its font index under user.home, which is read-only here. */}}
+              value: {{ printf "-Dpdfbox.fontcache=/tmp %s" .Values.jvm.extraOpts | trim | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- /* Liveness and readiness groups only: the aggregate /actuator/health also reports
+                 cluster-wide state (a stuck job), which must never restart or unready a pod
+                 (ADR-0037, issue #891 §4.1). */}}
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: {{ $probePort }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: {{ $probePort }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: {{ $probePort }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+          {{- if gt (int .Values.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.preStopSleepSeconds | toString | quote }}]
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- with .Values.sidecars }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            {{- with .Values.tmpVolume.sizeLimit }}
+            sizeLimit: {{ . }}
+            {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

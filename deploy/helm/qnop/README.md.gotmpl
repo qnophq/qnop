@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Generated from values.yaml by helm-docs (README.md.gotmpl); edit those, not README.md. -->
+# qnop Helm chart
+
+{{ template "chart.description" . }}
+
+```bash
+helm install qnop oci://ghcr.io/qnophq/charts/qnop \
+  --namespace qnop --create-namespace \
+  --set ingress.host=qnop.example.com
+```
+
+The defaults give an **evaluation** install: bundled PostgreSQL and MinIO, generated secrets,
+one replica. For production start from [`examples/values-production.yaml`](examples/values-production.yaml).
+The guide is [docs/KUBERNETES.md](../../../docs/KUBERNETES.md); the environment contract every value
+maps onto is [docs/DEPLOYMENT.md](../../../docs/DEPLOYMENT.md).
+
+{{ template "chart.requirementsSection" . }}
+
+{{ template "chart.valuesSection" . }}

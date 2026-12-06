@@ -1,0 +1,9 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+# Kept out of the packaged chart: template unit tests and CI-only values.
+/tests/
+/ci/
+.git/
+*.orig
+*.swp
+README.md.gotmpl

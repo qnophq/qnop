@@ -114,7 +114,7 @@ docker compose exec qnop sh -c 'cat /tmp/qnop-bootstrap-*/admin-password.txt'
 
 ## Health & operations
 
-- **Health**: `GET /actuator/health` is anonymous — wire it into your load balancer / orchestrator probes. All other actuator endpoints require an ADMIN bearer token, except the metrics scrape where you opt in (see [Metrics](#metrics)).
+- **Health**: `GET /actuator/health` and its groups `/actuator/health/liveness` and `/actuator/health/readiness` are anonymous. Point orchestrator probes at the two groups: the aggregate also reports cluster-wide state such as a stuck job, which must not restart or unready an instance. All other actuator endpoints require an ADMIN bearer token, except the metrics scrape where you opt in (see [Metrics](#metrics)).
 - **Version**: `GET /api/v1/config` reports the running version and edition.
 - **JVM flags**: extend via `JDK_JAVA_OPTS`; the image defaults to `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` and runs as a non-root user.
 - **TLS**: terminate TLS at a reverse proxy and set `QNOP_HTTP_FORWARD_HEADERS_STRATEGY=framework`. The refresh cookie is `Secure` — plain-HTTP deployments are for local evaluation only.
@@ -213,7 +213,7 @@ E-mail verification (`POST /api/v1/auth/verify-email`) has its own per-network l
 
 ## Office converter isolation
 
-The image ships headless LibreOffice for DOCX ingest and the PDF annotation export. It parses documents uploaded by users, so treat it as the least-trusted code in the deployment. qnop applies these limits on every run (issue #908, ADR-0010 amendment):
+Images built from the repository's root `Dockerfile` ship headless LibreOffice for DOCX ingest and the PDF annotation export; the released `qnophq/qnop-ce` image does not, so it accepts PDF only and offers no PDF export (an image variant with LibreOffice is tracked in [#1017](https://github.com/qnophq/qnop/issues/1017)). It parses documents uploaded by users, so treat it as the least-trusted code in the deployment. qnop applies these limits on every run (issue #908, ADR-0010 amendment):
 
 - **Empty environment.** The converter process receives only `PATH`, `HOME`, `TMPDIR`, `LANG` and `SAL_USE_VCLPLUGIN`; none of the `QNOP_*` secrets, database or storage credentials are passed on. `HOME`, `TMPDIR` and the working directory point into a throwaway per-run directory that is deleted afterwards.
 - **Hardened per-run profile.** Macro execution and the Python runtime are disabled, the macro security level is set to its highest value, active content and untrusted links are blocked, and Writer never updates links or fields on load. Some of these keys (notably `DisableActiveContent`) exist only in recent LibreOffice releases; older ones ignore them, so keep the image's LibreOffice current.
@@ -280,7 +280,8 @@ The proxy is spoken to over plain HTTP (`CONNECT` tunnels for `https://` destina
 
 ## One-click / template deployments
 
+- **Kubernetes**: the Helm chart `oci://ghcr.io/qnophq/charts/qnop` (source [`deploy/helm/qnop`](../deploy/helm/qnop)) installs with one command — see [KUBERNETES.md](KUBERNETES.md).
 - **Portainer**: add the raw URL of [`deploy/portainer-templates.json`](../deploy/portainer-templates.json) as an app-template source (*Settings → App Templates*); the template deploys the stack from [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) and prompts for the required secrets.
 - **Coolify**: paste [`deploy/coolify/docker-compose.yml`](../deploy/coolify/docker-compose.yml) as a Docker-Compose service. Coolify generates the passwords and auth secrets via its magic variables; only `QNOP_AUTH_ENCRYPTION_SALT` must be set manually (hex — `openssl rand -hex 32`).
 
-Both templates are starting points for a single host — the environment contract above stays authoritative.
+The compose templates are starting points for a single host — the environment contract above stays authoritative.

@@ -1,0 +1,41 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+# Every optional object at once, so kubeconform sees each of them.
+replicaCount: 2
+multiInstance:
+  acknowledged: true
+ingress:
+  enabled: false
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: shared
+      namespace: gateway-system
+  hostnames: [qnop.example.com]
+management:
+  port: 8081
+metrics:
+  serviceMonitor:
+    enabled: true
+podDisruptionBudget:
+  enabled: true
+autoscaling:
+  enabled: true
+networkPolicy:
+  enabled: true
+  managementFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  egress:
+    restrict: true
+    extraTo:
+      - to:
+          - ipBlock:
+              cidr: 192.0.2.0/24
+        ports:
+          - port: 587
+features:
+  selfRegistration: false
+limits:
+  maxUsers: 100

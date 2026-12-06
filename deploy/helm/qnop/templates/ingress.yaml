@@ -1,0 +1,48 @@
+{{/*
+Copyright (c) 2026-present devtank42 GmbH
+SPDX-License-Identifier: AGPL-3.0-only
+*/}}
+{{- if .Values.ingress.enabled }}
+{{- /* ingress-nginx refuses bodies over 1 MB by default, which breaks every document upload.
+       Size the limit from the server's own multipart ceiling; other controllers ignore it.
+       Annotations the operator sets win. */}}
+{{- $annotations := dict "nginx.ingress.kubernetes.io/proxy-body-size" (printf "%dm" (int .Values.http.uploadLimitMb)) }}
+{{- with .Values.ingress.clusterIssuer }}
+{{- $_ := set $annotations "cert-manager.io/cluster-issuer" . }}
+{{- end }}
+{{- range $key, $value := .Values.ingress.annotations }}
+{{- $_ := set $annotations $key $value }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "qnop.fullname" . }}
+  labels:
+    {{- include "qnop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  annotations:
+    {{- range $key, $value := $annotations }}
+    {{ $key }}: {{ $value | toString | quote }}
+    {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ default (printf "%s-tls" (include "qnop.fullname" .)) .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "qnop.fullname" . }}
+                port:
+                  name: http
+{{- end }}

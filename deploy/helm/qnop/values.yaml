@@ -1,0 +1,341 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Default values for the qnop chart (issue #892). The defaults give an EVALUATION install:
+# bundled PostgreSQL and MinIO, generated secrets, one replica. For production, start from
+# examples/values-production.yaml and read docs/KUBERNETES.md.
+#
+# Every setting below maps onto the environment contract in docs/DEPLOYMENT.md; anything
+# not modelled here can be passed through `extraEnv`.
+
+# -- Overrides the chart name in resource names.
+nameOverride: ""
+# -- Overrides the full resource name prefix (default: `<release>-qnop`).
+fullnameOverride: ""
+
+image:
+  # -- The released image (ADR-0040). It carries no LibreOffice: DOCX ingest and the PDF
+  # export are reported unavailable unless you point this at an image that has it
+  # (docs/KUBERNETES.md, "DOCX support").
+  repository: docker.io/qnophq/qnop-ce
+  # -- Defaults to the chart's appVersion. Required when installing from a source checkout.
+  tag: ""
+  # -- Pins the image by digest (`sha256:…`); takes precedence over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# -- Secrets for pulling the image from a private registry, e.g. `[{name: regcred}]`.
+imagePullSecrets: []
+
+# -- Replicas. More than one needs `multiInstance.acknowledged=true` (see below).
+replicaCount: 1
+
+multiInstance:
+  # -- Running more than one replica is not yet safe (issue #891: the OIDC login keeps its
+  # state in an in-memory session, settings are cached per pod, rate limits count per pod).
+  # The chart refuses `replicaCount > 1` or an enabled autoscaler until you set this to true,
+  # stating that you have read #891 and accept those limits.
+  acknowledged: false
+
+# -- Rolling update that never drops below the desired replica count. The Liquibase lock
+# serialises the migration when the new pod starts next to the old one.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+# -- Public URL of the instance, e.g. `https://qnop.example.com`. Derived from the ingress or
+# HTTPRoute host when empty. Used as the OIDC login's redirect base.
+publicUrl: ""
+
+auth:
+  # -- Name of an existing Secret with the keys `jwt-secret`, `encryption-key` and
+  # `encryption-salt` (the salt hex-encoded). When empty, the chart creates one: from the
+  # values below if set, otherwise generated once at install and kept across upgrades.
+  # ROTATING the encryption key or salt makes stored secrets (SMTP password, OIDC client
+  # secrets) unreadable — follow docs/DEPLOYMENT.md, "Rotating the encryption key".
+  existingSecret: ""
+  # -- HMAC secret for access tokens (>= 32 characters, >= 8 distinct). Empty = generated.
+  jwtSecret: ""
+  # -- Key material for stored secrets (>= 32 characters, >= 8 distinct). Empty = generated.
+  encryptionKey: ""
+  # -- Hex-encoded salt (>= 16 hex digits). Empty = generated.
+  encryptionSalt: ""
+  # -- Name of a Secret with `encryption-key-previous` (and optionally
+  # `encryption-salt-previous`), only while rotating the encryption key.
+  previousEncryptionSecret: ""
+  # -- `v2` (default) or `legacy`; see docs/DEPLOYMENT.md before changing.
+  secretsWriteFormat: v2
+  # -- Comma-separated CIDRs of every proxy hop in front of qnop (the ingress controller's
+  # pods, the load balancer). Only then are rate limits and usage tracking keyed on the real
+  # client address. Never list a range clients connect from (docs/DEPLOYMENT.md).
+  trustedProxyCidrs: ""
+
+admin:
+  # -- Name of a Secret holding the initial `admin` password under `password`. Recommended
+  # for automated installs; without it a one-time password is generated on first start and
+  # shown in the pod's log (see NOTES).
+  existingSecret: ""
+  # -- Key in that Secret.
+  passwordKey: password
+
+database:
+  # -- External PostgreSQL host (14 or newer). Ignored while `postgresql.enabled=true`.
+  host: ""
+  port: 5432
+  name: qnop
+  username: qnop
+  # -- Password; prefer `existingSecret` in production.
+  password: ""
+  # -- Existing Secret with the database password.
+  existingSecret: ""
+  # -- Key in that Secret.
+  passwordKey: password
+
+objectStorage:
+  # -- S3 endpoint. Empty means AWS S3. Ignored while `minio.enabled=true`.
+  endpoint: ""
+  bucket: qnop-documents
+  region: us-east-1
+  # -- `true` for MinIO and most self-hosted stores, `false` for AWS S3.
+  pathStyleAccess: true
+  # -- Create the bucket on first start (always on for the bundled MinIO).
+  autoCreateBucket: false
+  accessKey: ""
+  secretKey: ""
+  # -- Existing Secret with the S3 credentials.
+  existingSecret: ""
+  accessKeyKey: access-key
+  secretKeyKey: secret-key
+
+http:
+  # -- `framework` lets X-Forwarded-Proto/Host from the ingress drive scheme and host
+  # (Secure cookies, redirects). Set `none` only if clients reach the pods directly.
+  forwardHeadersStrategy: framework
+  # -- Graceful-shutdown drain window (QNOP_HTTP_SHUTDOWN_GRACE, seconds).
+  shutdownGraceSeconds: 30
+  # -- Multipart ceiling in MB (QNOP_UPLOAD_MULTIPART_LIMIT_MB). Also sizes the ingress
+  # body limit, so uploads up to this size pass the ingress.
+  uploadLimitMb: 55
+  # -- Only needed for a browser client on a different origin; the embedded UI is same-origin.
+  corsAllowedOrigins: ""
+
+logging:
+  # -- Empty for plain text, `ecs`, `gelf` or `logstash` for structured JSON (QNOP_LOG_FORMAT).
+  format: ""
+  # -- Level of qnop's own loggers (QNOP_LOG_LEVEL_QNOP).
+  level: INFO
+
+# -- Feature switches, rendered as QNOP_FEATURES_<NAME>, e.g. `selfRegistration: false`
+# becomes QNOP_FEATURES_SELF_REGISTRATION=false. See docs/DEPLOYMENT.md for the list.
+features: {}
+
+# -- Instance quotas, rendered as QNOP_LIMITS_<NAME>, e.g. `maxUsers: 50` (0 = unlimited).
+limits: {}
+
+office:
+  # -- Conversions running at once, per pod (ADR-0055). Only matters with an image that has
+  # LibreOffice; size the memory limit for it.
+  maxConcurrent: 2
+  # -- Per-conversion timeout (QNOP_OFFICE_TIMEOUT).
+  timeout: 60s
+
+management:
+  # -- Serve Actuator (health, metrics) on its own port, e.g. 8081. The probes follow it.
+  # The port is never exposed through the ingress; scrapes arriving there need no token.
+  port: ""
+
+metrics:
+  # -- Existing Secret with a scrape token (key `token`, >= 32 characters) for Prometheus
+  # when no management port is set (QNOP_METRICS_SCRAPE_TOKEN).
+  scrapeTokenSecret: ""
+  serviceMonitor:
+    # -- Create a Prometheus Operator ServiceMonitor. Needs `management.port` or
+    # `metrics.scrapeTokenSecret`.
+    enabled: false
+    interval: 30s
+    labels: {}
+
+jvm:
+  # -- Extra JVM flags (JDK_JAVA_OPTS). The image already sets MaxRAMPercentage=75 and
+  # ExitOnOutOfMemoryError.
+  extraOpts: ""
+
+# -- Extra environment variables for the qnop container (any of docs/DEPLOYMENT.md).
+extraEnv: []
+# -- Extra `envFrom` sources.
+extraEnvFrom: []
+# -- Extra volumes and mounts for the qnop pod.
+extraVolumes: []
+extraVolumeMounts: []
+# -- Start qnop only once PostgreSQL and the object store accept TCP connections, instead of
+# letting it crash-loop while they come up.
+waitForDependencies: true
+
+# -- Extra init containers and sidecars.
+initContainers: []
+sidecars: []
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+
+# -- Size of the writable /tmp (uploads are spooled there, PDF rendering, the generated
+# admin password file). The root filesystem is read-only.
+tmpVolume:
+  sizeLimit: 2Gi
+
+probes:
+  # -- Allows this long for the first start, including the Liquibase migration.
+  startup:
+    periodSeconds: 10
+    failureThreshold: 60
+    timeoutSeconds: 5
+  liveness:
+    periodSeconds: 15
+    failureThreshold: 4
+    timeoutSeconds: 5
+  readiness:
+    periodSeconds: 5
+    failureThreshold: 3
+    timeoutSeconds: 3
+
+# -- Seconds the pod sleeps in preStop so the endpoint is removed from the Service before
+# Tomcat stops accepting connections.
+preStopSleepSeconds: 10
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  # -- qnop never talks to the Kubernetes API.
+  automount: false
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  # -- The image's `qnop` user.
+  runAsUser: 999
+  runAsGroup: 999
+  fsGroup: 999
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: true
+  # -- Ingress class, e.g. `nginx`, `traefik`. Empty uses the cluster default.
+  className: ""
+  # -- Host name. Required while the ingress is enabled.
+  host: ""
+  tls:
+    # -- Serve TLS. The refresh cookie is `Secure`, so logins over plain HTTP only work for
+    # local evaluation.
+    enabled: false
+    # -- Secret with the certificate (created by cert-manager when `clusterIssuer` is set).
+    secretName: ""
+  # -- cert-manager ClusterIssuer; adds the `cert-manager.io/cluster-issuer` annotation.
+  clusterIssuer: ""
+  # -- Extra annotations. The chart adds `nginx.ingress.kubernetes.io/proxy-body-size` sized
+  # from `http.uploadLimitMb` unless you set it here.
+  annotations: {}
+
+# -- Gateway API HTTPRoute as an alternative to the Ingress.
+httpRoute:
+  enabled: false
+  # -- e.g. `[{name: shared-gateway, namespace: gateway-system}]`
+  parentRefs: []
+  hostnames: []
+  annotations: {}
+
+podDisruptionBudget:
+  # -- With a single replica a PDB with minAvailable would block node drains; the default
+  # allows one pod to be evicted.
+  enabled: false
+  maxUnavailable: 1
+
+autoscaling:
+  # -- Needs `multiInstance.acknowledged=true`.
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 75
+
+networkPolicy:
+  # -- Restrict traffic to and from the qnop pods (and the bundled stores).
+  enabled: false
+  # -- Who may reach qnop's HTTP port, as NetworkPolicy peers. Default: the namespace of
+  # an ingress-nginx controller. Adjust to your controller.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  # -- Who may reach the management port (Prometheus).
+  managementFrom: []
+  egress:
+    # -- When true, qnop may only reach DNS, the bundled stores and `extraTo`. List your
+    # external PostgreSQL, S3, SMTP and OIDC provider there, or keep this false.
+    restrict: false
+    extraTo: []
+
+# -- EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or
+# operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`.
+postgresql:
+  enabled: true
+  image:
+    repository: docker.io/library/postgres
+    tag: "18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a"
+    pullPolicy: IfNotPresent
+  persistence:
+    size: 8Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# -- EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an
+# operator-run store in production and set `objectStorage.*`.
+minio:
+  enabled: true
+  image:
+    repository: cgr.dev/chainguard/minio
+    tag: "latest@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec"
+    pullPolicy: IfNotPresent
+  persistence:
+    size: 20Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+tests:
+  # -- Image for the `helm test` pod; empty uses the qnop image (it has curl).
+  image: ""

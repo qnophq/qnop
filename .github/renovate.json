@@ -129,6 +129,14 @@
       "groupSlug": "codemirror"
     },
     {
+      "description": "Helm chart (issue #892): the bundled evaluation PostgreSQL never takes a major update on its own — a new major cannot open the old data directory without pg_upgrade. Minor, patch and digest updates still flow through the helm-values manager.",
+      "matchManagers": ["helm-values"],
+      "matchFileNames": ["deploy/helm/**"],
+      "matchPackageNames": ["docker.io/library/postgres", "postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "KEEP LAST. GitHub Actions updates stay on their own branches and never share one with a Gradle change: the privileged renovate/** workflows (gradle-wrapper-checksum-fix.yml, gradle-verification-metadata.yml) run the workflow YAML and action refs of the pushed branch, so an action bump must not ride along on a branch that triggers them (ADR-0017, issues #925/#926). Mirrors the org preset's split; restated here so a later repo rule cannot regroup actions.",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
