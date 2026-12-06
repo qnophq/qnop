@@ -98,3 +98,38 @@ next upgrade without a word. A deployment that wants DOCX changes one value or o
 **Verification.** The Helm chart's end-to-end test builds the branch image the way a release
 does (boot jar with the embedded UI, then `--target office`) and runs `scripts/smoke-office.sh`
 against it on kind: DOCX ingest, the PDF rendition, and the PDF export.
+
+## Amendment (2026-12-07, #1023): scanning the published images
+
+**Context.** `security.yml` scanned the repository (`trivy fs`) and the backend's resolved runtime
+classpath (CycloneDX SBOM), but never a built image. With the office variant (#1017), a release
+image carries about 85 Debian packages, LibreOffice among them, and LibreOffice parses user
+uploads. Those packages only change when qnop is released.
+
+**Decision.** Two additional scans, both of OS packages only (`vuln-type: os`; the jar's
+dependencies stay with the SBOM scan) and only of advisories with a fix (`ignore-unfixed`):
+
+- **Built from source, on every push, pull request and the weekly schedule.** Both
+  `deploy/Dockerfile` targets are built around an empty placeholder jar and scanned; fixable HIGH
+  and CRITICAL findings go to the log and the Security tab (`trivy-image-ce`,
+  `trivy-image-office`). Reporting only: a newly disclosed OS CVE must not turn unrelated pull
+  requests red (the frontend audit gate did exactly that, #1015).
+- **The published images, weekly and on demand.** `qnophq/qnop-ce:latest` and `latest-office` on
+  Docker Hub, the registry operators are told to pull from (the GHCR copy has the same digest but
+  is not readable without a token). A tag that is not published yet is skipped. Findings go to
+  the Security tab (`trivy-released-*`); a **fixable CRITICAL** finding fails the job and opens
+  (or comments on) a tracking issue. Only `linux/amd64` is scanned; both architectures are built
+  from the same Dockerfile and package versions.
+
+**Policy.** A fixable CRITICAL advisory in a published image triggers a **patch release that only
+rebuilds the images**: the usual "Prepare Release" run with the next patch version and no other
+changes. The rebuild picks up the current base image digest (Renovate keeps it pinned and current)
+and the current Debian packages (`apt-get install` at build time). Fixable HIGH advisories wait
+for the next regular release. Only the newest release line is rebuilt; `docs/DEPLOYMENT.md`
+"Image security updates" tells operators to follow its patch releases.
+
+**Rejected.** Gating pull requests on the image scan (blocks unrelated work on every new
+disclosure; the weekly gate on what is actually published is the signal that matters). Rebuilding
+and re-pushing an existing version tag in place (the version would no longer identify one image,
+and signatures and provenance are tied to the digest).
+

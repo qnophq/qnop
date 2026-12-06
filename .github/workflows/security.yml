@@ -12,6 +12,8 @@ on:
     # Weekly (Mon 05:27 UTC): re-scan main so a CVE disclosed after the last
     # push still surfaces, without waiting for the next change.
     - cron: '27 5 * * 1'
+  # On-demand re-scan, e.g. of the published images right after a release.
+  workflow_dispatch:
 
 concurrency:
   group: security-${{ github.ref }}
@@ -117,3 +119,163 @@ jobs:
           severity: CRITICAL
           exit-code: '1'
           hide-progress: 'true'
+
+  trivy-image:
+    name: Trivy image scan (${{ matrix.variant }}, OS packages)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ce, office]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Build each release target the way release.yml does, but around an empty
+      # placeholder jar: this scan is about the image's OS packages (the base
+      # image, and LibreOffice in the office variant). The jar's dependencies
+      # are the SBOM scan's job above. Catches a vulnerable base image or a
+      # Dockerfile change before it is released (issue #1023).
+      - name: Build the ${{ matrix.variant }} target
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          mkdir -p deploy/context
+          : > deploy/context/app.jar
+          docker build --target "$VARIANT" --file deploy/Dockerfile \
+            --tag "qnop-scan:$VARIANT" deploy/context
+      # Reporting only (exit-code 0): a newly disclosed OS CVE must not turn
+      # unrelated PRs red. Fixable HIGH + CRITICAL findings go to the log and the
+      # Security tab; the gate is the scan of the published images below.
+      - name: Image vulnerability report (fixable HIGH + CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: qnop-scan:${{ matrix.variant }}
+          vuln-type: os
+          ignore-unfixed: 'true'
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: '0'
+          hide-progress: 'true'
+      - name: Image SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: qnop-scan:${{ matrix.variant }}
+          vuln-type: os
+          ignore-unfixed: 'true'
+          format: sarif
+          output: trivy-image.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: 'true'
+          exit-code: '0'
+          hide-progress: 'true'
+      - name: Upload image SARIF
+        if: >-
+          ${{ !cancelled()
+          && (github.event_name != 'pull_request'
+          || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@e58424170fb0262c8d7ed60a2e84b9bffe205c67 # codeql-bundle-v2.26.1
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image-${{ matrix.variant }}
+
+  trivy-released-image:
+    name: Trivy scan of the published ${{ matrix.tag }} image
+    # Only on the schedule and on demand: what operators run changes with a
+    # release or a vulnerability disclosure, not with a push to main.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      # Open (or update) the tracking issue when the gate fails.
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [latest, latest-office]
+    env:
+      # Docker Hub: the image docs/DEPLOYMENT.md tells operators to pull, and
+      # readable without credentials (the GHCR copy has the same digest but
+      # needs a token even to read).
+      IMAGE: docker.io/qnophq/qnop-ce:${{ matrix.tag }}
+    steps:
+      # A variant that has not been released yet (latest-office before 1.4.0)
+      # is skipped, not failed.
+      - name: Check that the tag is published
+        id: published
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$IMAGE is not published yet; skipping."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Released image SARIF (fixable HIGH + CRITICAL)
+        if: ${{ steps.published.outputs.exists == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          vuln-type: os
+          ignore-unfixed: 'true'
+          format: sarif
+          output: trivy-released.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: 'true'
+          exit-code: '0'
+          hide-progress: 'true'
+      - name: Upload released image SARIF
+        if: ${{ !cancelled() && steps.published.outputs.exists == 'true' }}
+        uses: github/codeql-action/upload-sarif@e58424170fb0262c8d7ed60a2e84b9bffe205c67 # codeql-bundle-v2.26.1
+        with:
+          sarif_file: trivy-released.sarif
+          category: trivy-released-${{ matrix.tag }}
+      # The gate (ADR-0040 amendment, #1023): a CRITICAL advisory with a fix
+      # available in a published image calls for a patch release that rebuilds
+      # the images. HIGH findings stay in the Security tab for the next release.
+      - name: Fail on a fixable CRITICAL advisory
+        id: gate
+        if: ${{ steps.published.outputs.exists == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          vuln-type: os
+          ignore-unfixed: 'true'
+          format: table
+          output: trivy-gate.txt
+          severity: CRITICAL
+          exit-code: '1'
+          hide-progress: 'true'
+      - name: Show the gate findings
+        if: ${{ !cancelled() && steps.published.outputs.exists == 'true' }}
+        run: cat trivy-gate.txt 2>/dev/null || true
+      - name: Open or update the tracking issue
+        if: ${{ failure() && steps.gate.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TITLE="Fixable CRITICAL vulnerability in the published image $IMAGE"
+          {
+            echo "The weekly image scan found a CRITICAL advisory with a fix available in \`$IMAGE\`."
+            echo "Per ADR-0040 (amendment #1023) this calls for a patch release that rebuilds the images."
+            echo
+            echo "Scan run: $RUN_URL"
+            echo
+            echo '```'
+            head -c 60000 trivy-gate.txt
+            echo '```'
+          } > issue-body.md
+          NUMBER=$(gh issue list --state open --search "\"$TITLE\" in:title" \
+            --json number,title --jq ".[] | select(.title == \"$TITLE\") | .number" | head -n1)
+          if [ -n "$NUMBER" ]; then
+            gh issue comment "$NUMBER" --body-file issue-body.md
+          else
+            gh issue create --title "$TITLE" --label security --body-file issue-body.md
+          fi

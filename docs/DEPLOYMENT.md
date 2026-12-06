@@ -219,7 +219,7 @@ E-mail verification (`POST /api/v1/auth/verify-email`) has its own per-network l
 The `-office` image variant (and images built from the repository's root `Dockerfile`) ship headless LibreOffice for DOCX ingest and the PDF annotation export; the plain `qnophq/qnop-ce` tags do not, so they accept PDF only and offer no PDF export. It parses documents uploaded by users, so treat it as the least-trusted code in the deployment. qnop applies these limits on every run (issue #908, ADR-0010 amendment):
 
 - **Empty environment.** The converter process receives only `PATH`, `HOME`, `TMPDIR`, `LANG` and `SAL_USE_VCLPLUGIN`; none of the `QNOP_*` secrets, database or storage credentials are passed on. `HOME`, `TMPDIR` and the working directory point into a throwaway per-run directory that is deleted afterwards.
-- **Hardened per-run profile.** Macro execution and the Python runtime are disabled, the macro security level is set to its highest value, active content and untrusted links are blocked, and Writer never updates links or fields on load. Some of these keys (notably `DisableActiveContent`) exist only in recent LibreOffice releases; older ones ignore them, so keep the image's LibreOffice current.
+- **Hardened per-run profile.** Macro execution and the Python runtime are disabled, the macro security level is set to its highest value, active content and untrusted links are blocked, and Writer never updates links or fields on load. Some of these keys (notably `DisableActiveContent`) exist only in recent LibreOffice releases; older ones ignore them, so keep the image's LibreOffice current: run the latest patch release of the `-office` tag you use (see [Image security updates](#image-security-updates)), or rebuild your own image when you build from source.
 - **Whole-tree timeout.** When a run exceeds `QNOP_OFFICE_TIMEOUT` (default `60s`), the launcher and every process it started are killed.
 - **Size caps.** `QNOP_OFFICE_MAX_INPUT_SIZE` (default `100MB`) bounds what is handed to the converter, `QNOP_OFFICE_MAX_OUTPUT_SIZE` (default `256MB`) bounds the PDF read back.
 - **Bounded concurrency.** `QNOP_OFFICE_MAX_CONCURRENT` / `QNOP_OFFICE_MAX_WAIT` (ADR-0055).
@@ -280,6 +280,15 @@ The proxy is spoken to over plain HTTP (`CONNECT` tunnels for `https://` destina
 1. Read the release notes of every version you skip: <https://github.com/qnophq/qnop/releases>.
 2. Back up the database and the bucket.
 3. Bump `QNOP_VERSION` and `docker compose up -d` — Liquibase applies schema migrations forward automatically. Downgrades are not supported; restore from backup instead.
+
+### Image security updates
+
+The OS packages inside an image (the Temurin base image, and LibreOffice in the `-office` variant) only change when an image is built, that is with a release. qnop's CI therefore scans them (issue #1023, ADR-0040 amendment):
+
+- Every pull request and push to `main` builds both variants and scans their OS packages with Trivy. The findings go to the repository's Security tab, so a vulnerable base image or Dockerfile change is seen before it is released.
+- Once a week the published `qnophq/qnop-ce:latest` and `latest-office` images are scanned. A **CRITICAL** advisory that has a fix available leads to a **patch release** that only rebuilds the images (for example 1.4.0 → 1.4.1, no other changes); the scan opens a GitHub issue for it. **HIGH** findings with a fix ship with the next regular release.
+
+To pick these up, follow the patch releases of your `<major>.<minor>` line — or track the moving `<major>.<minor>` (`<major>.<minor>-office`) tag and pull regularly. Only the newest release line gets rebuilt. You can scan a running version yourself with `trivy image --pkg-types os --ignore-unfixed qnophq/qnop-ce:<version>`.
 
 ## One-click / template deployments
 
