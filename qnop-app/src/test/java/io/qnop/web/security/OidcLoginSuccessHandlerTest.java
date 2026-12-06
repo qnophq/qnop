@@ -44,8 +44,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseCookie;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
 
 /** How a completed provider login is counted (issue #962): once, and never by provider name. */
 class OidcLoginSuccessHandlerTest {
@@ -60,7 +60,7 @@ class OidcLoginSuccessHandlerTest {
           logins,
           refreshTokens,
           cookies,
-          mock(OAuth2AuthorizedClientService.class),
+          mock(OAuth2AuthorizedClientRepository.class),
           properties,
           new AuthMeters(registry));
   private final OAuth2AuthenticationToken token = mock(OAuth2AuthenticationToken.class);
