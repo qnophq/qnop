@@ -38,8 +38,10 @@ import io.qnop.security.QnopProperties;
 import io.qnop.service.scheduler.SchedulerService;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -189,16 +191,30 @@ class TokenRevocationServiceTest {
   @DisplayName(
       "a revocation by another instance takes effect at once, not after a cached 'no' (#1026)")
   void revocationByAnotherInstanceIsSeenOnTheNextRequest() {
+    // Two instances share one revoked_token table and nothing else.
+    Set<String> table = new HashSet<>();
+    when(revokedTokens.existsByJti(anyString()))
+        .thenAnswer(call -> table.contains(call.getArgument(0, String.class)));
+    when(revokedTokens.save(any(RevokedToken.class)))
+        .thenAnswer(
+            call -> {
+              RevokedToken row = call.getArgument(0);
+              table.add(row.getJti());
+              return row;
+            });
     User user = mockUserInvalidatedAt(null);
     when(users.findById(userId)).thenReturn(Optional.of(user));
-    // This instance has already seen the token as valid.
-    when(revokedTokens.existsByJti(anyString())).thenReturn(false);
-    assertThat(service.isRevoked("raw-jti", userId.toString(), Instant.now())).isFalse();
+    TokenRevocationService instanceA = service;
+    TokenRevocationService instanceB =
+        new TokenRevocationService(revokedTokens, users, properties(), scheduler);
 
-    // Another instance revokes it: only the shared table changes, not this instance's cache.
-    when(revokedTokens.existsByJti(anyString())).thenReturn(true);
+    // Instance A has already accepted the token.
+    assertThat(instanceA.isRevoked("raw-jti", userId.toString(), Instant.now())).isFalse();
 
-    assertThat(service.isRevoked("raw-jti", userId.toString(), Instant.now())).isTrue();
+    // The user logs out through instance B.
+    instanceB.revokeToken("raw-jti", userId, EXPIRES_AT);
+
+    assertThat(instanceA.isRevoked("raw-jti", userId.toString(), Instant.now())).isTrue();
   }
 
   @Test

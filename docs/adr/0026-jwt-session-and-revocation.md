@@ -236,3 +236,9 @@ one chosen minutes earlier simply sets a new one on the same page. An admin edit
 state of a pending account turns it into an ordinary (possibly disabled) account
 the link can no longer activate. The admin user list does not yet show the pending
 state separately (follow-up).
+
+## Amendment (2026-12-06, #1026): the revocation cache holds revoked tokens only
+
+The Caffeine cache in front of the `jti` denylist used to remember both answers. It now caches only
+revoked `jti`s; every other check asks `revoked_token`, so a logout on one instance takes effect on
+all of them on the next request. The reasoning, and the rule it starts, are in ADR-0067.

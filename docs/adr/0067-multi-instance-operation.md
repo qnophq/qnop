@@ -13,7 +13,8 @@ epic #891 nevertheless found state that only one instance sees: a login's OIDC a
 in an in-memory session, caches of settings and OIDC registrations refreshed only by the instance
 that wrote them, rate-limit buckets per JVM, and a revocation cache that remembered "not revoked".
 
-The Helm chart (ADR-0066) refuses more than one replica until these are fixed. This ADR records the
+The Helm chart (ADR-0066) refuses more than one replica unless the operator acknowledges these
+limits (`multiInstance.acknowledged`). This ADR records the
 contract every instance has to keep so that any number of identical instances can run behind a plain
 load balancer, without sticky sessions, including during a rolling update. It is amended as the
 items of #891 land.
@@ -22,11 +23,18 @@ items of #891 land.
 
 The contract, rule by rule. Each rule names the change that put it in place.
 
-1. **No instance caches a negative security decision** (#1026). A cached "allowed" on one instance
-   outlives a "denied" written by another. Caches in front of security checks may hold only answers
-   that cannot be reversed: a revoked token stays revoked, so `TokenRevocationService` caches revoked
-   `jti`s and asks the database for every other one. The per-request user lookup for bulk revocation
-   (`password_invalidated_before`) already reads the database.
+1. **No instance caches a permissive decision about a token or session** (#1026). A cached "this
+   token is still valid" on one instance outlives a revocation written by another. Caches in front
+   of such checks may hold only answers that cannot be reversed: a revoked token stays revoked, so
+   `TokenRevocationService` caches revoked `jti`s and asks the database for every other one. The
+   per-request user lookup for bulk revocation (`password_invalidated_before`) already reads the
+   database.
+
+   Decisions that follow from **configuration** — whether an OIDC provider is enabled, whether
+   self-registration is open — are a different case: they change rarely, by an administrator, and
+   are read on every request. They may be cached, but every instance must pick up a change within a
+   bounded, documented delay (#1029). Until #1029 lands, those caches refresh only on the instance
+   that wrote the change, which is one of the reasons several instances are not yet supported.
 
 The other items of #891 add rules here when they land: the OIDC authorization request without
 server-side session (#1028), cluster-wide cache invalidation with a bounded delay (#1029), health
@@ -43,8 +51,10 @@ schema and API compatibility across a rolling update, and the job-queue lease.
 
 ## Alternatives considered
 
-- **Short TTL for negative entries.** Shrinks the window but keeps it; any TTL is a period in which a
-  logged-out token still works somewhere. Rejected for a security check.
+- **Short TTL for "not revoked" entries.** Shrinks the window but keeps it; any TTL is a period in
+  which a logged-out token still works somewhere. Rejected for token and session checks, where a
+  user expects a logout to be final. (Configuration-backed decisions accept a bounded delay instead,
+  see rule 1.)
 - **Push revocations to every instance** (the invalidation channel of #1029). Removes the query but
   makes correctness depend on delivery; a missed notification would silently re-open the window. It
   may later be added on top, as an optimisation, never as the only mechanism.
