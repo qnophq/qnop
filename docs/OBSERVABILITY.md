@@ -24,7 +24,7 @@ Grafana is then on `http://127.0.0.1:3000` (`GRAFANA_PORT` changes the port), si
 
 The overlay gives qnop a management port, 8081, that is reachable inside the compose network only; Prometheus scrapes it there without a credential. Nothing but Grafana is published to the host. Prometheus keeps thirty days (`PROMETHEUS_RETENTION`).
 
-**`/actuator/health` moves to the management port as well.** The health check of `deploy/docker-compose.yml` follows by itself; a probe of your own that asks port 8080 (a load balancer, a reverse proxy) starts failing when you apply the overlay and has to be pointed at 8081. See [DEPLOYMENT.md](DEPLOYMENT.md#metrics).
+**`/actuator/health` and its `liveness`/`readiness` groups move to the management port as well.** The health check of `deploy/docker-compose.yml` follows by itself; a probe of your own that asks port 8080 (a load balancer, a reverse proxy) starts failing when you apply the overlay and has to be pointed at 8081. See [DEPLOYMENT.md](DEPLOYMENT.md#metrics).
 
 If you already run Prometheus and Grafana, take the pieces instead:
 

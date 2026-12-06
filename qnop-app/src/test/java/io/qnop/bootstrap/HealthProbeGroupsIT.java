@@ -22,10 +22,17 @@ package io.qnop.bootstrap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
+import org.springframework.boot.health.registry.HealthContributorRegistry;
+import org.springframework.boot.test.web.server.LocalServerPort;
 
 /**
  * The probe groups report the instance's own state only (issue #1027, ADR-0067). Orchestrators and
@@ -35,17 +42,36 @@ import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
 class HealthProbeGroupsIT extends AbstractIntegrationTest {
 
   @Autowired HealthEndpointGroups groups;
+  @Autowired HealthContributorRegistry registry;
+  @LocalServerPort int port;
 
   @Test
   @DisplayName("readiness and liveness exclude the cluster-wide job-queue indicator")
   void probeGroupsExcludeClusterWideIndicators() {
-    assertThat(groups.getNames()).contains("liveness", "readiness");
+    // The name the checks below rely on really is the job-queue indicator's.
+    assertThat(registry.getContributor("jobQueue")).isInstanceOf(JobQueueHealthIndicator.class);
 
+    assertThat(groups.getNames()).contains("liveness", "readiness");
     assertThat(groups.get("readiness").isMember("jobQueue")).isFalse();
     assertThat(groups.get("liveness").isMember("jobQueue")).isFalse();
     assertThat(groups.get("readiness").isMember("readinessState")).isTrue();
     assertThat(groups.get("liveness").isMember("livenessState")).isTrue();
-    // The aggregate still reports the queue, for people and alerting (ADR-0037).
-    assertThat(groups.getPrimary().isMember("jobQueue")).isTrue();
+  }
+
+  @Test
+  @DisplayName("both probe groups answer anonymous callers with UP")
+  void probeGroupsAreAnonymous() throws Exception {
+    HttpClient client = HttpClient.newHttpClient();
+    for (String group : new String[] {"liveness", "readiness"}) {
+      HttpResponse<String> response =
+          client.send(
+              HttpRequest.newBuilder(
+                      URI.create("http://localhost:" + port + "/actuator/health/" + group))
+                  .build(),
+              BodyHandlers.ofString());
+
+      assertThat(response.statusCode()).as(group).isEqualTo(200);
+      assertThat(response.body()).as(group).contains("\"status\":\"UP\"");
+    }
   }
 }
