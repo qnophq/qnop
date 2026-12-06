@@ -7,15 +7,20 @@
 #   1. install the quick-start (bundled PostgreSQL + MinIO, generated secrets) with the
 #      LAST RELEASED image into a namespace that enforces the restricted Pod Security
 #      Standard, run `helm test`, log in and review a PDF;
-#   2. upgrade to the BRANCH image: the generated secrets and the data survive, the
-#      version moves, DOCX ingest works (the source-built image carries LibreOffice);
+#   2. upgrade to the BRANCH image in its office variant (issue #1017): the generated
+#      secrets and the data survive, the version moves, and scripts/smoke-office.sh
+#      passes (DOCX ingest, the PDF rendition and the PDF export through LibreOffice);
 #   3. uninstall and reinstall onto the kept volumes: the kept Secrets still open the
 #      database, the admin can log in and the document is still there.
 #
 # Run from the repo root against the current kubectl context, with the branch image
-# already loaded into the cluster:
-#   docker build -t qnop-ce:e2e . && kind load docker-image qnop-ce:e2e --name <cluster>
+# built from the RELEASE Dockerfile and loaded into the cluster under the office tag:
+#   ./gradlew -x test :qnop-app:bootJar -PembedUi
+#   mkdir -p deploy/context && cp qnop-app/build/libs/qnop-app-*[0-9T].jar deploy/context/app.jar
+#   docker build --target office -t qnop-ce:e2e-office -f deploy/Dockerfile deploy/context
+#   kind load docker-image qnop-ce:e2e-office --name <cluster>
 #   FROM_TAG=1.3.0 BRANCH_IMAGE=qnop-ce:e2e bash scripts/helm-e2e.sh
+# BRANCH_IMAGE names the image without the variant suffix; the chart adds `-office`.
 #
 # Needs bash, curl, jq, kubectl and helm on PATH.
 set -euo pipefail
@@ -24,10 +29,8 @@ CHART="deploy/helm/qnop"
 NS="${E2E_NAMESPACE:-qnop-e2e}"
 RELEASE="qnop"
 FROM_TAG="${FROM_TAG:?set FROM_TAG to the last released version, e.g. 1.3.0}"
-BRANCH_IMAGE="${BRANCH_IMAGE:?set BRANCH_IMAGE to the branch image loaded into the cluster, e.g. qnop-ce:e2e}"
+BRANCH_IMAGE="${BRANCH_IMAGE:?set BRANCH_IMAGE to the branch image (without -office) loaded into the cluster, e.g. qnop-ce:e2e}"
 SAMPLE_PDF="testdata/documents/sample.pdf"
-SAMPLE_DOCX="testdata/documents/sample.docx"
-DOCX_TYPE="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ADMIN_PASS="E2e-$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)!"
 LOCAL_PORT="${E2E_LOCAL_PORT:-18080}"
 BASE_URL="http://127.0.0.1:${LOCAL_PORT}"
@@ -120,9 +123,10 @@ log "PDF reviewed on ${FROM_TAG}: document ${pdf_doc}"
 before="$(secret_digest)"
 
 # --- 2. upgrade to the branch build -------------------------------------------------------
-log "upgrading to ${BRANCH_IMAGE}"
-install --reuse-values --set image.repository="${BRANCH_IMAGE%:*}" \
-  --set image.tag="${BRANCH_IMAGE##*:}" --set image.pullPolicy=Never
+log "upgrading to ${BRANCH_IMAGE}-office"
+BRANCH_ARGS=(--set image.repository="${BRANCH_IMAGE%:*}" --set image.tag="${BRANCH_IMAGE##*:}"
+  --set image.variant=office --set image.pullPolicy=Never)
+install --reuse-values "${BRANCH_ARGS[@]}"
 [ "$(secret_digest)" = "$before" ] || fail "the generated secrets changed on upgrade"
 log "generated secrets unchanged across the upgrade"
 login
@@ -130,10 +134,12 @@ version="$(curl -sf "${BASE_URL}/api/v1/config" | jq -r '.version')"
 [ "$version" != "$FROM_TAG" ] || fail "the upgrade did not change the running version"
 aget "/api/v1/documents/${pdf_doc}" >/dev/null || fail "the PDF review is gone after the upgrade"
 log "running ${version}; the PDF review survived"
-curl -sf "${BASE_URL}/api/v1/config" | jq -e '[.supportedFormats[] | ascii_downcase] | index("docx")' >/dev/null ||
-  fail "the branch image does not report DOCX support"
-docx_doc="$(upload_and_wait "$SAMPLE_DOCX" "$DOCX_TYPE" 'Helm e2e DOCX')"
-log "DOCX converted and reviewed: document ${docx_doc}"
+curl -sf "${BASE_URL}/" | grep -qi '<!doctype html' || fail "the branch image does not serve the web UI"
+SMOKE_BASE_URL="$BASE_URL" SMOKE_USER=admin SMOKE_PASS="$ADMIN_PASS" bash scripts/smoke-office.sh ||
+  fail "scripts/smoke-office.sh failed against the office image"
+docx_doc="$(aget "/api/v1/documents" | jq -r '[.items[] | select(.title == "Smoke DOCX Review") | .id][0]')"
+[ -n "$docx_doc" ] && [ "$docx_doc" != "null" ] || fail "the DOCX review is not listed"
+log "office image: DOCX converted, rendition and PDF export served (document ${docx_doc})"
 
 # --- 3. uninstall, reinstall onto the kept volumes ---------------------------------------
 kill "$PF_PID" 2>/dev/null || true
@@ -141,8 +147,7 @@ PF_PID=""
 helm uninstall "$RELEASE" -n "$NS" --wait >/dev/null
 [ "$(secret_digest)" = "$before" ] || fail "helm uninstall did not keep the generated secrets"
 log "uninstalled; the generated secrets and the volumes were kept"
-install --set image.repository="${BRANCH_IMAGE%:*}" --set image.tag="${BRANCH_IMAGE##*:}" \
-  --set image.pullPolicy=Never
+install "${BRANCH_ARGS[@]}"
 [ "$(secret_digest)" = "$before" ] || fail "the reinstall replaced the kept secrets"
 login
 aget "/api/v1/documents/${pdf_doc}" >/dev/null || fail "the PDF review is gone after the reinstall"

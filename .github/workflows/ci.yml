@@ -242,10 +242,43 @@ jobs:
         with:
           context: deploy/context
           file: deploy/Dockerfile
+          target: ce
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The office variant (issue #1017) under the same tags with -office appended
+      # (main-office, sha-<sha>-office).
+      - name: Extract Docker image metadata (office variant)
+        id: meta-office
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: |
+            ghcr.io/qnophq/qnop-ce
+          tags: |
+            type=ref,event=branch
+            type=sha
+          flavor: |
+            latest=false
+            suffix=-office
+          labels: |
+            org.opencontainers.image.title=qnop-ce (office)
+            org.opencontainers.image.description=Qualified Notes on Papers — enterprise document review (Community edition, API + embedded web UI), with headless LibreOffice. Snapshot build of main.
+            org.opencontainers.image.source=https://github.com/qnophq/qnop
+            org.opencontainers.image.licenses=AGPL-3.0-only
+      - name: Build and push image (office variant)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/context
+          file: deploy/Dockerfile
+          target: office
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-office.outputs.tags }}
+          labels: ${{ steps.meta-office.outputs.labels }}
           provenance: false
           cache-from: type=gha
           cache-to: type=gha,mode=max

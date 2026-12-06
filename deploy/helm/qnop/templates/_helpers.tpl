@@ -32,7 +32,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "qnop.labels" -}}
 helm.sh/chart: {{ include "qnop.chart" . }}
 {{ include "qnop.selectorLabels" . }}
-app.kubernetes.io/version: {{ include "qnop.imageTag" . | trunc 63 | quote }}
+app.kubernetes.io/version: {{ include "qnop.version" . | trunc 63 | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/part-of: qnop
 {{- end }}
@@ -55,8 +55,13 @@ app.kubernetes.io/component: server
 The image tag: explicit tag, else the chart's appVersion. A source checkout carries the
 placeholder appVersion `0.0.0-source`, which names no published image.
 */}}
-{{- define "qnop.imageTag" -}}
+{{- define "qnop.version" -}}
 {{- default .Chart.AppVersion .Values.image.tag }}
+{{- end }}
+
+{{/* The tag to pull: the version, plus the variant's suffix (`-office`, issue #1017). */}}
+{{- define "qnop.imageTag" -}}
+{{- include "qnop.version" . }}{{ with .Values.image.variant }}-{{ . }}{{ end }}
 {{- end }}
 
 {{- define "qnop.image" -}}
@@ -64,7 +69,7 @@ placeholder appVersion `0.0.0-source`, which names no published image.
 {{- printf "%s@%s" .Values.image.repository .Values.image.digest }}
 {{- else }}
 {{- $tag := include "qnop.imageTag" . }}
-{{- if eq $tag "0.0.0-source" }}
+{{- if eq (include "qnop.version" .) "0.0.0-source" }}
 {{- fail "This chart comes from a source checkout and names no published image. Set image.tag (e.g. --set image.tag=1.3.0) or install the released chart from oci://registry-1.docker.io/qnophq/qnop." }}
 {{- end }}
 {{- printf "%s:%s" .Values.image.repository $tag }}

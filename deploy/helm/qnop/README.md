@@ -58,8 +58,9 @@ Kubernetes: `>=1.29.0-0`
 | httpRoute.parentRefs | list | `[]` | e.g. `[{name: shared-gateway, namespace: gateway-system}]` |
 | image.digest | string | `""` | Pins the image by digest (`sha256:…`); takes precedence over the tag. |
 | image.pullPolicy | string | `"IfNotPresent"` |  |
-| image.repository | string | `"docker.io/qnophq/qnop-ce"` | The released image (ADR-0040). It carries no LibreOffice: DOCX ingest and the PDF export are reported unavailable unless you point this at an image that has it (docs/KUBERNETES.md, "DOCX support"). |
+| image.repository | string | `"docker.io/qnophq/qnop-ce"` | The released image (ADR-0040). |
 | image.tag | string | `""` | Defaults to the chart's appVersion. Required when installing from a source checkout. |
+| image.variant | string | `""` | `office` selects the image variant with headless LibreOffice (tag suffix `-office`, issue #1017): DOCX ingest and the PDF annotation export work. Empty = the plain image, which accepts PDF only. Size the memory limit for `office.maxConcurrent` conversions and read docs/DEPLOYMENT.md, "Office converter isolation". Ignored when `digest` is set. |
 | imagePullSecrets | list | `[]` | Secrets for pulling the image from a private registry, e.g. `[{name: regcred}]`. |
 | ingress.annotations | object | `{}` | Extra annotations. The chart adds `nginx.ingress.kubernetes.io/proxy-body-size` sized from `http.uploadLimitMb` unless you set it here. |
 | ingress.className | string | `""` | Ingress class, e.g. `nginx`, `traefik`. Empty uses the cluster default. |

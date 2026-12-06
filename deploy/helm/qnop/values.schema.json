@@ -35,6 +35,13 @@
             "IfNotPresent",
             "Never"
           ]
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "",
+            "office"
+          ]
         }
       },
       "additionalProperties": false,

@@ -18,6 +18,8 @@ docker compose up -d
 
 In practice, put those values in an env file you keep out of version control and pass `--env-file`.
 
+**Two variants.** Each release is published as the plain image (`qnophq/qnop-ce:<version>`), which accepts **PDF only**, and as an **office variant** (`qnophq/qnop-ce:<version>-office`, also `<major>.<minor>-office` and `latest-office`), which adds headless LibreOffice for DOCX ingest and the PDF annotation export (issue #1017). The office variant is about 500 MB larger and runs LibreOffice on uploaded documents — read [Office converter isolation](#office-converter-isolation) first. With the compose file: `QNOP_VERSION=1.4.0-office`. Both run as uid 999.
+
 Besides the release tags, every green CI build of `main` publishes a snapshot image to GHCR only, under the moving `ghcr.io/qnophq/qnop-ce:main` tag (immutable `sha-*` tags exist for pinning) — to run one, point the compose `image:` at the GHCR path. Snapshots are for evaluation and pre-release testing — production deployments pin a release version.
 
 ## Environment contract
@@ -213,7 +215,7 @@ E-mail verification (`POST /api/v1/auth/verify-email`) has its own per-network l
 
 ## Office converter isolation
 
-Images built from the repository's root `Dockerfile` ship headless LibreOffice for DOCX ingest and the PDF annotation export; the released `qnophq/qnop-ce` image does not, so it accepts PDF only and offers no PDF export (an image variant with LibreOffice is tracked in [#1017](https://github.com/qnophq/qnop/issues/1017)). It parses documents uploaded by users, so treat it as the least-trusted code in the deployment. qnop applies these limits on every run (issue #908, ADR-0010 amendment):
+The `-office` image variant (and images built from the repository's root `Dockerfile`) ship headless LibreOffice for DOCX ingest and the PDF annotation export; the plain `qnophq/qnop-ce` tags do not, so they accept PDF only and offer no PDF export. It parses documents uploaded by users, so treat it as the least-trusted code in the deployment. qnop applies these limits on every run (issue #908, ADR-0010 amendment):
 
 - **Empty environment.** The converter process receives only `PATH`, `HOME`, `TMPDIR`, `LANG` and `SAL_USE_VCLPLUGIN`; none of the `QNOP_*` secrets, database or storage credentials are passed on. `HOME`, `TMPDIR` and the working directory point into a throwaway per-run directory that is deleted afterwards.
 - **Hardened per-run profile.** Macro execution and the Python runtime are disabled, the macro security level is set to its highest value, active content and untrusted links are blocked, and Writer never updates links or fields on load. Some of these keys (notably `DisableActiveContent`) exist only in recent LibreOffice releases; older ones ignore them, so keep the image's LibreOffice current.

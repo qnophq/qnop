@@ -39,7 +39,7 @@ spec:
         - name: PROBE_BASE
           value: {{ printf "http://%s%s:%v" (include "qnop.fullname" .) (ternary "-management" "" (not (empty .Values.management.port))) (default .Values.service.port .Values.management.port) | quote }}
         - name: EXPECTED_VERSION
-          value: {{ ternary "" (include "qnop.imageTag" .) (not (empty .Values.image.digest)) | quote }}
+          value: {{ ternary "" (include "qnop.version" .) (not (empty .Values.image.digest)) | quote }}
       command:
         - bash
         - -ec

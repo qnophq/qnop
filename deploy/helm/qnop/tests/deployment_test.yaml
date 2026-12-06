@@ -200,3 +200,22 @@ tests:
           content:
             name: QNOP_S3_SECRET_KEY
             valueFrom: {secretKeyRef: {name: minio-own, key: secret-key}}
+
+  - it: pulls the office variant when asked (#1017)
+    set:
+      image.variant: office
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/qnophq/qnop-ce:1.3.0-office
+      - equal:
+          path: metadata.labels["app.kubernetes.io/version"]
+          value: 1.3.0
+
+  - it: still refuses a source checkout's placeholder with the office variant
+    set:
+      image.tag: ""
+      image.variant: office
+    asserts:
+      - failedTemplate:
+          errorPattern: names no published image

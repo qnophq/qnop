@@ -14,12 +14,15 @@ nameOverride: ""
 fullnameOverride: ""
 
 image:
-  # -- The released image (ADR-0040). It carries no LibreOffice: DOCX ingest and the PDF
-  # export are reported unavailable unless you point this at an image that has it
-  # (docs/KUBERNETES.md, "DOCX support").
+  # -- The released image (ADR-0040).
   repository: docker.io/qnophq/qnop-ce
   # -- Defaults to the chart's appVersion. Required when installing from a source checkout.
   tag: ""
+  # -- `office` selects the image variant with headless LibreOffice (tag suffix `-office`,
+  # issue #1017): DOCX ingest and the PDF annotation export work. Empty = the plain image,
+  # which accepts PDF only. Size the memory limit for `office.maxConcurrent` conversions and
+  # read docs/DEPLOYMENT.md, "Office converter isolation". Ignored when `digest` is set.
+  variant: ""
   # -- Pins the image by digest (`sha256:…`); takes precedence over the tag.
   digest: ""
   pullPolicy: IfNotPresent

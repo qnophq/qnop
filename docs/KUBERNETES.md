@@ -92,7 +92,17 @@ The chart sets `QNOP_HTTP_FORWARD_HEADERS_STRATEGY=framework` and derives the OI
 
 ## DOCX support
 
-The released image (`qnophq/qnop-ce`) contains no LibreOffice, so a default install accepts **PDF only**, offers no PDF export, and `GET /api/v1/config` reports `supportedFormats: [PDF]`. To take DOCX, run an image that has LibreOffice — for example one built from the repository's root `Dockerfile` — via `image.repository` and `image.tag`, and size the memory limit for `office.maxConcurrent` parallel conversions per pod (ADR-0055). A published image variant with LibreOffice is tracked in [#1017](https://github.com/qnophq/qnop/issues/1017). Read [Office converter isolation](DEPLOYMENT.md#office-converter-isolation) before enabling it; `networkPolicy.egress.restrict` is the Kubernetes form of its first recommendation.
+By default the chart runs the plain image, which contains no LibreOffice: the install accepts **PDF only**, offers no PDF export, and `GET /api/v1/config` reports `supportedFormats: [PDF]`. For DOCX ingest and the PDF export, select the office variant of the same release (`qnophq/qnop-ce:<version>-office`, about 500 MB larger):
+
+```yaml
+image:
+  variant: office
+resources:
+  limits:
+    memory: 3Gi   # headroom for office.maxConcurrent (default 2) conversions per pod, ADR-0055
+```
+
+The variant works under the restricted Pod Security Standard with the read-only root filesystem; the converter's per-run profile lives in `/tmp`. Read [Office converter isolation](DEPLOYMENT.md#office-converter-isolation) before enabling it; `networkPolicy.egress.restrict` is the Kubernetes form of its first recommendation.
 
 ## Security defaults
 

@@ -14,7 +14,8 @@ on:
       - deploy/helm/**
       - scripts/helm-*.sh
       - .github/workflows/helm.yml
-      - Dockerfile
+      - deploy/Dockerfile
+      - scripts/smoke-office.sh
       - qnop-app/src/main/resources/application.yml
   push:
     branches: [main]
@@ -57,12 +58,30 @@ jobs:
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: qnop
-      # The source-built image (root Dockerfile) carries LibreOffice, so the upgraded
-      # instance must also take a DOCX.
-      - name: Build the branch image
+      # The branch image is built the way release.yml builds it — the boot jar with the
+      # embedded UI, then deploy/Dockerfile — in its office variant (issue #1017), so the
+      # upgraded instance must pass the office smoke test.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          package_json_file: qnop-ui/package.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: qnop-ui/pnpm-lock.yaml
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Build the branch image (office variant)
         run: |
-          docker build -t qnop-ce:e2e .
-          kind load docker-image qnop-ce:e2e --name qnop
+          ./gradlew --no-daemon -x test :qnop-app:bootJar -PembedUi
+          JAR="$(ls qnop-app/build/libs/*.jar | grep -v -- '-plain' | grep -v -- '-sources')"
+          mkdir -p deploy/context
+          cp "$JAR" deploy/context/app.jar
+          docker build --target office -t qnop-ce:e2e-office -f deploy/Dockerfile deploy/context
+          kind load docker-image qnop-ce:e2e-office --name qnop
       - name: Find the last release
         id: release
         env:
