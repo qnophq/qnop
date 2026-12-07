@@ -128,7 +128,14 @@ public class DatabaseRateLimitStore implements RateLimitStore {
       return;
     }
     try {
-      int removed = buckets.deleteFull(SWEEP_BATCH);
+      // Batch after batch until a batch comes back short, so a backlog is cleared in one sweep
+      // without any single statement running long.
+      int removed = 0;
+      int batch;
+      do {
+        batch = buckets.deleteFull(SWEEP_BATCH);
+        removed += batch;
+      } while (batch == SWEEP_BATCH);
       if (buckets.countBuckets() > maxBuckets) {
         int evicted = buckets.trimTo(maxBuckets);
         log.warn(

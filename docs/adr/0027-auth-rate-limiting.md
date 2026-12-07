@@ -212,6 +212,12 @@ Review details of the `database` store (PR #1039):
 - **No secondary index**: the timestamps change on every attempt, and an index on them would make
   every update non-HOT on the login and refresh paths; the table is created with `fillfactor = 70`.
 - **Fails open**: if the store cannot be reached, the request goes through and a warning is logged.
-  The limited endpoints need the database themselves, so nothing can be brute-forced meanwhile, and
-  turning a database hiccup into 500s for every caller would make the outage worse.
+  The limited endpoints — login, refresh, registration, password reset — need a connection from the
+  same pool themselves, so while the store fails (database down, pool exhausted, timeouts) they fail
+  too and nothing can be guessed; turning a database hiccup into 500s for every caller, usage
+  tracking included, would only make the outage worse.
+- **Never evicts an empty bucket**, even above `max-buckets`: evicting is refilling, and a flood of
+  fresh keys must not get an attacker's exhausted bucket thrown out. The excess is bounded: each
+  empty bucket costs its full capacity in requests to create, and it refills — and is swept — within
+  its window (at most an hour by default).
 - A limit below one attempt per second-long window is refused at the call, in both stores.
