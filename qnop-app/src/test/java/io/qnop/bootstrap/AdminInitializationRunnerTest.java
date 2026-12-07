@@ -25,16 +25,19 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.qnop.entity.User;
 import io.qnop.service.UserService;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -53,10 +56,30 @@ class AdminInitializationRunnerTest {
   void setUp() {
     userService = mock(UserService.class);
     when(userService.internalUsernameExists("admin")).thenReturn(false);
+    lenient()
+        .when(
+            userService.createAdminIfAbsent(
+                anyString(), anyString(), anyString(), anyString(), anyBoolean()))
+        .thenReturn(Optional.of(mock(User.class)));
   }
 
   private AdminInitializationRunner runner(String envPassword) {
     return new AdminInitializationRunner(userService, () -> envPassword, tempRoot);
+  }
+
+  @Test
+  @DisplayName(
+      "an admin another instance created meanwhile: no password is shown or written (#1040)")
+  void adminCreatedElsewhereShowsNoPassword() throws IOException {
+    when(userService.createAdminIfAbsent(
+            anyString(), anyString(), anyString(), anyString(), anyBoolean()))
+        .thenReturn(Optional.empty());
+
+    runner(null).run(null);
+
+    try (var children = Files.list(tempRoot)) {
+      assertThat(children).isEmpty();
+    }
   }
 
   @Test
@@ -65,7 +88,7 @@ class AdminInitializationRunnerTest {
     runner(null).run(null);
 
     verify(userService)
-        .createAdmin(anyString(), anyString(), anyString(), anyString(), anyBoolean());
+        .createAdminIfAbsent(anyString(), anyString(), anyString(), anyString(), anyBoolean());
     Path dir = onlyChild(tempRoot);
     assertThat(dir.getFileName().toString()).startsWith("qnop-bootstrap-");
     assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(dir)))
@@ -104,7 +127,8 @@ class AdminInitializationRunnerTest {
     runner("Str0ng-Bootstrap!").run(null);
 
     verify(userService)
-        .createAdmin("admin", "Administrator", "admin@qnop.local", "Str0ng-Bootstrap!", false);
+        .createAdminIfAbsent(
+            "admin", "Administrator", "admin@qnop.local", "Str0ng-Bootstrap!", false);
     try (Stream<Path> children = Files.list(tempRoot)) {
       assertThat(children).isEmpty();
     }
@@ -127,7 +151,7 @@ class AdminInitializationRunnerTest {
         .hasMessageContaining("QNOP_ADMIN_PASSWORD is too weak")
         .hasMessageNotContaining(weak);
     verify(userService, never())
-        .createAdmin(anyString(), anyString(), anyString(), anyString(), anyBoolean());
+        .createAdminIfAbsent(anyString(), anyString(), anyString(), anyString(), anyBoolean());
   }
 
   @Test
@@ -146,7 +170,7 @@ class AdminInitializationRunnerTest {
     runner("weak").run(null);
 
     verify(userService, never())
-        .createAdmin(anyString(), anyString(), anyString(), anyString(), anyBoolean());
+        .createAdminIfAbsent(anyString(), anyString(), anyString(), anyString(), anyBoolean());
   }
 
   @Test

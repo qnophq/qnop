@@ -255,6 +255,30 @@ public class UserService {
         .orElse(false);
   }
 
+  /**
+   * Creates the internal admin {@code username} unless it exists — check and insert in one
+   * transaction under an advisory lock, so instances that start at once on an empty database do not
+   * both create it, and the loser does not crash on a unique violation (issue #1040). Lock, then
+   * check: under READ COMMITTED (PostgreSQL's default, not overridden here) the check after the
+   * lock sees a row the previous holder committed.
+   *
+   * @return the created admin, or empty when it already existed
+   */
+  @Transactional
+  public Optional<User> createAdminIfAbsent(
+      String username,
+      String displayName,
+      String email,
+      String rawPassword,
+      boolean passwordChangeRequired) {
+    users.lockForSeeding("qnop:bootstrap-admin:" + username);
+    if (users.findByUsernameAndSource(username, UserSource.INTERNAL).isPresent()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        createAdmin(username, displayName, email, rawPassword, passwordChangeRequired));
+  }
+
   /** Creates an enabled internal {@link UserRole#ADMIN} (used by the first-start bootstrap). */
   @Transactional
   public User createAdmin(

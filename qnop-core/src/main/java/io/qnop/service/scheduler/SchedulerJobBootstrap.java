@@ -27,6 +27,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Seeds a {@code scheduler_job} row for every catalogued job at start-up (issue #524, ADR-0045).
@@ -41,14 +43,29 @@ public class SchedulerJobBootstrap implements ApplicationRunner {
 
   private static final Logger log = LoggerFactory.getLogger(SchedulerJobBootstrap.class);
 
-  private final SchedulerJobRepository jobs;
+  /** The advisory-lock key every creator of a scheduler-job row takes (issue #1040). */
+  static final String SEEDING_LOCK = "qnop:bootstrap-scheduler-jobs";
 
-  public SchedulerJobBootstrap(SchedulerJobRepository jobs) {
+  private final SchedulerJobRepository jobs;
+  private final TransactionTemplate transactions;
+
+  public SchedulerJobBootstrap(
+      SchedulerJobRepository jobs, PlatformTransactionManager transactionManager) {
     this.jobs = jobs;
+    this.transactions = new TransactionTemplate(transactionManager);
   }
 
   @Override
   public void run(ApplicationArguments args) {
+    transactions.executeWithoutResult(status -> seed());
+  }
+
+  /**
+   * Inserts the missing rows under an advisory lock (issue #1040): instances that start at once on
+   * an empty database seed one after the other, and the later ones find nothing to do.
+   */
+  private void seed() {
+    jobs.lockForSeeding(SEEDING_LOCK);
     int seeded = 0;
     for (SchedulerJobDefinition definition : SchedulerJobCatalog.definitions()) {
       if (!jobs.existsById(definition.jobId())) {

@@ -26,6 +26,8 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
@@ -58,8 +60,16 @@ public class S3BucketInitializer implements ApplicationRunner {
       s3.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
       log.info("Object-storage bucket '{}' is present.", bucket);
     } catch (NoSuchBucketException e) {
-      s3.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
-      log.info("Created object-storage bucket '{}'.", bucket);
+      try {
+        s3.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
+        log.info("Created object-storage bucket '{}'.", bucket);
+      } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException raced) {
+        // Another instance starting at the same moment may have created it (issue #1040) — or, on
+        // AWS, the name belongs to someone else. Only a bucket this deployment can reach counts:
+        // the second look fails the start if it cannot.
+        s3.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+        log.info("Object-storage bucket '{}' was created by another instance.", bucket);
+      }
     }
   }
 }
