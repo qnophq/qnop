@@ -30,7 +30,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import io.qnop.entity.RevokedToken;
 import io.qnop.entity.User;
 import io.qnop.repository.RevokedTokenRepository;
 import io.qnop.repository.UserRepository;
@@ -76,39 +75,37 @@ class TokenRevocationServiceTest {
   @Test
   @DisplayName("revokeToken hashes the jti, persists it, and never stores the raw claim")
   void revokeTokenPersistsHashedJti() {
-    when(revokedTokens.existsByJti(anyString())).thenReturn(false);
-
     service.revokeToken("raw-jti", userId, EXPIRES_AT);
 
-    ArgumentCaptor<RevokedToken> saved = ArgumentCaptor.forClass(RevokedToken.class);
-    verify(revokedTokens).save(saved.capture());
-    assertThat(saved.getValue().getUserId()).isEqualTo(userId);
-    assertThat(saved.getValue().getExpiresAt()).isEqualTo(EXPIRES_AT);
-    // SHA-256 hex, never the raw jti.
-    assertThat(saved.getValue().getJti()).hasSize(64).isNotEqualTo("raw-jti");
+    ArgumentCaptor<String> jti = ArgumentCaptor.forClass(String.class);
+    verify(revokedTokens)
+        .insertIfAbsent(any(UUID.class), jti.capture(), eq(userId), eq(EXPIRES_AT));
+    // Exactly the SHA-256 hex of the jti, never the raw claim.
+    assertThat(jti.getValue())
+        .isEqualTo("82197254e23d701b9031e3bf096414153fdadc9b1741eab65a26ff7f55e48400");
   }
 
   @Test
-  @DisplayName("revokeToken is idempotent: an already-denylisted jti is not stored twice")
+  @DisplayName(
+      "revokeToken issues one insert-if-absent and no check-then-insert (#1031; the race itself is ConcurrentLogoutIT)")
   void revokeTokenIsIdempotent() {
-    when(revokedTokens.existsByJti(anyString())).thenReturn(true);
+    when(revokedTokens.insertIfAbsent(any(), anyString(), any(), any())).thenReturn(0);
 
     service.revokeToken("raw-jti", userId, EXPIRES_AT);
 
     verify(revokedTokens, never()).save(any());
+    verify(revokedTokens, never()).existsByJti(anyString());
   }
 
   @Test
   @DisplayName("after revokeToken the jti is served from cache without a second DB probe")
   void revokeTokenCachesSoIsRevokedSkipsDb() {
-    when(revokedTokens.existsByJti(anyString())).thenReturn(false);
-
     service.revokeToken("raw-jti", userId, EXPIRES_AT);
     boolean revoked = service.isRevoked("raw-jti", userId.toString(), Instant.now());
 
     assertThat(revoked).isTrue();
-    // existsByJti only during revokeToken; the cache short-circuits isRevoked.
-    verify(revokedTokens, times(1)).existsByJti(anyString());
+    // The cache short-circuits isRevoked: no denylist query at all.
+    verify(revokedTokens, never()).existsByJti(anyString());
   }
 
   @Test
@@ -195,13 +192,8 @@ class TokenRevocationServiceTest {
     Set<String> table = new HashSet<>();
     when(revokedTokens.existsByJti(anyString()))
         .thenAnswer(call -> table.contains(call.getArgument(0, String.class)));
-    when(revokedTokens.save(any(RevokedToken.class)))
-        .thenAnswer(
-            call -> {
-              RevokedToken row = call.getArgument(0);
-              table.add(row.getJti());
-              return row;
-            });
+    when(revokedTokens.insertIfAbsent(any(), anyString(), any(), any()))
+        .thenAnswer(call -> table.add(call.getArgument(1, String.class)) ? 1 : 0);
     User user = mockUserInvalidatedAt(null);
     when(users.findById(userId)).thenReturn(Optional.of(user));
     TokenRevocationService instanceA = service;

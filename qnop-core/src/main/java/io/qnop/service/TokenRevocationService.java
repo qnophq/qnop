@@ -22,7 +22,6 @@ package io.qnop.service;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import io.qnop.entity.RevokedToken;
 import io.qnop.entity.User;
 import io.qnop.repository.RevokedTokenRepository;
 import io.qnop.repository.UserRepository;
@@ -79,10 +78,10 @@ public class TokenRevocationService {
   @Transactional
   public void revokeToken(String jti, UUID userId, Instant expiresAt) {
     String jtiHash = hashJti(jti);
-    if (revokedTokenRepository.existsByJti(jtiHash)) {
-      return;
-    }
-    revokedTokenRepository.save(new RevokedToken(jtiHash, userId, expiresAt));
+    // Idempotent in one statement (issue #1031): a concurrent logout with the same token is not an
+    // error, it finds the token already revoked.
+    // A random (v4) id, as other native inserts here: the row is found by its jti, never by id.
+    revokedTokenRepository.insertIfAbsent(UUID.randomUUID(), jtiHash, userId, expiresAt);
     revokedJtiCache.put(jtiHash, Boolean.TRUE);
   }
 
