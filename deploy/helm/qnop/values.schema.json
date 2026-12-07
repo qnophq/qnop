@@ -99,6 +99,14 @@
         },
         "trustedProxyCidrs": {
           "type": "string"
+        },
+        "rateLimitStore": {
+          "type": "string",
+          "enum": [
+            "",
+            "memory",
+            "database"
+          ]
         }
       },
       "additionalProperties": false

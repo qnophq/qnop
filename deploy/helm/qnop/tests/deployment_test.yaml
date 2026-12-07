@@ -219,3 +219,27 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: names no published image
+
+  - it: keeps rate-limit buckets in memory for one replica
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_AUTH_RATELIMIT_STORE, value: memory}
+
+  - it: shares rate-limit buckets through the database as soon as replicas can multiply (#672)
+    set:
+      replicaCount: 3
+      multiInstance.acknowledged: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_AUTH_RATELIMIT_STORE, value: database}
+
+  - it: shares rate-limit buckets under the autoscaler too
+    set:
+      autoscaling.enabled: true
+      multiInstance.acknowledged: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QNOP_AUTH_RATELIMIT_STORE, value: database}

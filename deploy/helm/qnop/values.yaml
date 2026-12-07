@@ -77,6 +77,10 @@ auth:
   # pods, the load balancer). Only then are rate limits and usage tracking keyed on the real
   # client address. Never list a range clients connect from (docs/DEPLOYMENT.md).
   trustedProxyCidrs: ""
+  # -- Where rate-limit buckets live (QNOP_AUTH_RATELIMIT_STORE): `memory` or `database`. Empty
+  # picks `database` whenever more than one replica can run (replicaCount > 1 or the autoscaler),
+  # so the configured limits hold across replicas instead of once per replica (issue #672).
+  rateLimitStore: ""
 
 admin:
   # -- Name of a Secret holding the initial `admin` password under `password`. Recommended

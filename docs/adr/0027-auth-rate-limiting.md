@@ -185,3 +185,22 @@ named; `forgot-password` keeps its existing per-IP filter.
   store. The identifier buckets live in a store of their own (same `max-buckets` cap), so a
   flood of per-IP keys cannot evict them and vice versa.
 - A breached-password check was considered and left out of scope here.
+
+## Amendment (2026-12-07, #672): buckets shared by every instance
+
+Buckets held in one JVM let every added instance multiply each limit. A `RateLimitStore` seam now
+sits behind `BucketRateLimitService` (and the per-account limiter) with two implementations:
+
+- **`memory`** (default): the Bucket4j buckets in a Caffeine cache, as before — no change for a
+  single instance, and no write on the authentication path.
+- **`database`** (`QNOP_AUTH_RATELIMIT_STORE=database`): a `rate_limit_bucket` table (migration
+  0046). One upsert per attempt computes the continuous refill from PostgreSQL's `now()` — so
+  instances with drifting clocks agree — and takes the token only if one is there; its row lock
+  serialises concurrent attempts on one key, so no two instances spend the last token. The refusal's
+  `Retry-After` is computed from the same row. Buckets that have refilled completely are deleted at
+  most every ten minutes per instance, on a request; an absent bucket is a full one.
+
+PostgreSQL, not Redis: ADR-0013 defers Redis, and ShedLock (ADR-0029) and the job queue (ADR-0033)
+already settled cluster coordination in the database. The cost is one small write per rate-limited
+request, which is why a single instance keeps the in-memory default. The Helm chart switches to
+`database` whenever more than one replica can run.

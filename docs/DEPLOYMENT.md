@@ -93,6 +93,7 @@ Generate a new key (`openssl rand -base64 48`; optionally a new salt with `opens
 | `QNOP_CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Only needed when a browser client runs on a *different* origin; the embedded UI is same-origin and needs none |
 | `QNOP_HTTP_FORWARD_HEADERS_STRATEGY` | `none` | Set `framework` behind a trusted reverse proxy so `X-Forwarded-*` drive scheme/host |
 | `QNOP_AUTH_RATELIMIT_TRUSTEDPROXYCIDRS` | *(empty)* | Comma-separated CIDRs of your reverse proxies; see [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| `QNOP_AUTH_RATELIMIT_STORE` | `memory` | Where the auth and tracking rate-limit buckets live. `memory` is right for one instance. With **more than one instance** set `database`: the buckets then live in PostgreSQL and every instance draws from the same one, otherwise each limit is multiplied by the number of instances. The Helm chart sets it by itself |
 | `QNOP_MANAGEMENT_PORT` | *(blank)* | Serve Actuator (health, metrics) on its own port; see [Metrics](#metrics) |
 | `QNOP_METRICS_SCRAPE_TOKEN` | *(blank)* | Long-lived bearer token for a Prometheus scrape (≥ 32 chars); see [Metrics](#metrics) |
 | `QNOP_HTTP_SHUTDOWN_GRACE` | `30s` | Graceful-shutdown drain window (align your orchestrator's stop grace period) |
