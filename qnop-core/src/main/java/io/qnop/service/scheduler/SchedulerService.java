@@ -213,9 +213,7 @@ public class SchedulerService {
     SchedulerJob saved =
         tx.execute(
             status -> {
-              SchedulerJob job =
-                  jobs.findById(jobId)
-                      .orElseGet(() -> SchedulerJob.seed(jobId, enabledByDefault(jobId)));
+              SchedulerJob job = findOrSeed(jobId);
               job.updateSettings(enabled, dryRun);
               SchedulerJob persisted = jobs.save(job);
               auditEvents.save(
@@ -350,9 +348,7 @@ public class SchedulerService {
     try {
       tx.executeWithoutResult(
           status -> {
-            SchedulerJob job =
-                jobs.findById(jobId)
-                    .orElseGet(() -> SchedulerJob.seed(jobId, enabledByDefault(jobId)));
+            SchedulerJob job = findOrSeed(jobId);
             job.recordRun(Instant.now(), outcome.name(), trigger.name(), detail);
             jobs.save(job);
             if (trigger == RunTrigger.MANUAL) {
@@ -428,4 +424,20 @@ public class SchedulerService {
   }
 
   private record JobState(boolean enabled, boolean dryRun) {}
+
+  /**
+   * The job's row, created from its default if it is missing — under the same advisory lock as
+   * {@link SchedulerJobBootstrap}, so a run or a settings change during a first start cannot insert
+   * the row the bootstrap is inserting at the same moment (issue #1040). Runs inside the caller's
+   * transaction.
+   */
+  private SchedulerJob findOrSeed(String jobId) {
+    return jobs.findById(jobId)
+        .orElseGet(
+            () -> {
+              jobs.lockForSeeding(SchedulerJobBootstrap.SEEDING_LOCK);
+              return jobs.findById(jobId)
+                  .orElseGet(() -> SchedulerJob.seed(jobId, enabledByDefault(jobId)));
+            });
+  }
 }

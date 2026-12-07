@@ -43,6 +43,9 @@ public class SchedulerJobBootstrap implements ApplicationRunner {
 
   private static final Logger log = LoggerFactory.getLogger(SchedulerJobBootstrap.class);
 
+  /** The advisory-lock key every creator of a scheduler-job row takes (issue #1040). */
+  static final String SEEDING_LOCK = "qnop:bootstrap-scheduler-jobs";
+
   private final SchedulerJobRepository jobs;
   private final TransactionTemplate transactions;
 
@@ -62,7 +65,7 @@ public class SchedulerJobBootstrap implements ApplicationRunner {
    * an empty database seed one after the other, and the later ones find nothing to do.
    */
   private void seed() {
-    jobs.lockForSeeding("qnop:bootstrap-scheduler-jobs");
+    jobs.lockForSeeding(SEEDING_LOCK);
     int seeded = 0;
     for (SchedulerJobDefinition definition : SchedulerJobCatalog.definitions()) {
       if (!jobs.existsById(definition.jobId())) {

@@ -258,7 +258,9 @@ public class UserService {
   /**
    * Creates the internal admin {@code username} unless it exists — check and insert in one
    * transaction under an advisory lock, so instances that start at once on an empty database do not
-   * both create it, and the loser does not crash on a unique violation (issue #1040).
+   * both create it, and the loser does not crash on a unique violation (issue #1040). Lock, then
+   * check: under READ COMMITTED (PostgreSQL's default, not overridden here) the check after the
+   * lock sees a row the previous holder committed.
    *
    * @return the created admin, or empty when it already existed
    */

@@ -21,10 +21,11 @@ FIRST LOGIN — user `admin`
 {{- if .Values.admin.existingSecret }}
   The password is the one in Secret {{ .Values.admin.existingSecret }} (key {{ .Values.admin.passwordKey }}).
 {{- else }}
-  A one-time password is generated on the first start. Read it from the log of the pod that
-  started first (change it at the first login):
+  A one-time password is generated on the first start and printed by the pod that created the
+  admin (with several replicas, only one of them does; prefer admin.existingSecret there). Change
+  it at the first login:
 
-  kubectl -n {{ .Release.Namespace }} logs deployment/{{ $fullname }} | grep -A3 'qnop initial admin'
+  kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=server --prefix --tail=-1 | grep -A3 'qnop initial admin'
 
   or, while that pod runs:
 

@@ -40,10 +40,10 @@ The chart creates the user `admin` on the first start.
   helm install … --set admin.existingSecret=qnop-admin
   ```
 
-- **Otherwise** a one-time password is generated and printed to the log of the pod that started first. Log in and change it.
+- **Otherwise** a one-time password is generated and printed to the log of the pod that created the admin. With one replica that is the pod; with several starting at once, exactly one of them creates it, and the others log that another instance did — so for multi-replica installs use `admin.existingSecret`. Log in and change it.
 
   ```bash
-  kubectl -n qnop logs deployment/qnop | grep -A3 'qnop initial admin'
+  kubectl -n qnop logs -l app.kubernetes.io/component=server --prefix --tail=-1 | grep -A3 'qnop initial admin'
   ```
 
 ## Production install
