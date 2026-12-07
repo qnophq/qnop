@@ -45,7 +45,10 @@ public interface RevokedTokenRepository extends JpaRepository<RevokedToken, UUID
   @Query(
       value =
           "INSERT INTO revoked_token (id, jti, user_id, expires_at, revoked_at)"
-              + " VALUES (:id, :jti, :userId, :expiresAt, now())"
+              + " SELECT :id, :jti, :userId, :expiresAt, now()"
+              // A user deleted since the request authenticated: nothing to revoke for (its tokens
+              // are rejected anyway), rather than a foreign-key failure answering 500.
+              + " WHERE EXISTS (SELECT 1 FROM qnop_user WHERE id = :userId)"
               + " ON CONFLICT (jti) DO NOTHING",
       nativeQuery = true)
   int insertIfAbsent(

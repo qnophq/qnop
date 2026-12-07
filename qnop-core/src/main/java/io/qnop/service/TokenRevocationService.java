@@ -80,6 +80,7 @@ public class TokenRevocationService {
     String jtiHash = hashJti(jti);
     // Idempotent in one statement (issue #1031): a concurrent logout with the same token is not an
     // error, it finds the token already revoked.
+    // A random (v4) id, as other native inserts here: the row is found by its jti, never by id.
     revokedTokenRepository.insertIfAbsent(UUID.randomUUID(), jtiHash, userId, expiresAt);
     revokedJtiCache.put(jtiHash, Boolean.TRUE);
   }

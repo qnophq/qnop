@@ -80,12 +80,14 @@ class TokenRevocationServiceTest {
     ArgumentCaptor<String> jti = ArgumentCaptor.forClass(String.class);
     verify(revokedTokens)
         .insertIfAbsent(any(UUID.class), jti.capture(), eq(userId), eq(EXPIRES_AT));
-    // SHA-256 hex, never the raw jti.
-    assertThat(jti.getValue()).hasSize(64).isNotEqualTo("raw-jti");
+    // Exactly the SHA-256 hex of the jti, never the raw claim.
+    assertThat(jti.getValue())
+        .isEqualTo("82197254e23d701b9031e3bf096414153fdadc9b1741eab65a26ff7f55e48400");
   }
 
   @Test
-  @DisplayName("revokeToken is idempotent: one insert-if-absent, no check-then-insert (#1031)")
+  @DisplayName(
+      "revokeToken issues one insert-if-absent and no check-then-insert (#1031; the race itself is ConcurrentLogoutIT)")
   void revokeTokenIsIdempotent() {
     when(revokedTokens.insertIfAbsent(any(), anyString(), any(), any())).thenReturn(0);
 
