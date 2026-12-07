@@ -26,6 +26,6 @@ package io.qnop.service.scheduler;
  */
 public class SchedulerJobBusyException extends RuntimeException {
   public SchedulerJobBusyException(String jobId) {
-    super("Scheduler job is already running: " + jobId);
+    super("Scheduler job is running or ran less than its minimum lock hold ago: " + jobId);
   }
 }

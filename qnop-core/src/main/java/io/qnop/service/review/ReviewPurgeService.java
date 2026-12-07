@@ -135,7 +135,10 @@ public class ReviewPurgeService {
 
   /** Off-peak cron entry point, after the archive sweep; the gate runs {@link #purgeOnce}. */
   @Scheduled(cron = "${qnop.review.purge-cron:0 55 3 * * *}")
-  @SchedulerLock(name = SchedulerJobCatalog.REVIEW_PURGE, lockAtMostFor = "PT30M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.REVIEW_PURGE,
+      lockAtMostFor = "PT30M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void purge() {
     scheduler.runScheduled(SchedulerJobCatalog.REVIEW_PURGE);
   }

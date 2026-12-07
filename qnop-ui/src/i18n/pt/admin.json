@@ -302,7 +302,8 @@
       "saveFailed": "Não foi possível salvar a alteração.",
       "ranWithFailure": "{{job}} foi executada, mas relatou uma falha.",
       "ran": "{{job}} foi executada.",
-      "startFailed": "Não foi possível iniciar a tarefa."
+      "startFailed": "Não foi possível iniciar a tarefa.",
+      "busy": "{{job}} está em execução ou foi executada há menos de um minuto. Tente novamente em instantes."
     },
     "card": {
       "outcome": {

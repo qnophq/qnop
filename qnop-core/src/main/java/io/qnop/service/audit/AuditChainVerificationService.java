@@ -93,7 +93,10 @@ public class AuditChainVerificationService {
 
   /** Nightly cron entry point; the gate runs {@link #verifyOnce}. */
   @Scheduled(cron = "${qnop.audit.chain-verify-cron:0 0 5 * * *}")
-  @SchedulerLock(name = SchedulerJobCatalog.AUDIT_CHAIN_VERIFY, lockAtMostFor = "PT1H")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.AUDIT_CHAIN_VERIFY,
+      lockAtMostFor = "PT1H",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void verifyScheduled() {
     scheduler.runScheduled(SchedulerJobCatalog.AUDIT_CHAIN_VERIFY);
   }

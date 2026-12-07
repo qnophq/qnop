@@ -39,7 +39,7 @@ import { AdminToast } from '../../components/admin/layout/AdminToast';
 import { useToast } from '../../components/admin/layout/useToast';
 import { SchedulerJobCard } from '../../components/admin/scheduler/SchedulerJobCard';
 import { StatStrip, type StatTile } from '../../components/dashboard/StatStrip';
-import { apiErrorMessage } from '../../utils/apiError';
+import { apiErrorCode, apiErrorMessage } from '../../utils/apiError';
 
 /**
  * Admin maintenance-scheduler dashboard (issue #524, ADR-0045): the fixed set of
@@ -128,7 +128,13 @@ export function SchedulerPage() {
         notify(t('scheduler.toast.ran', { job: job.displayName }));
       }
     } catch (err) {
-      notify(apiErrorMessage(err, t('scheduler.toast.startFailed')), 'error');
+      // 409 SCHEDULER_JOB_BUSY: running elsewhere, or inside the minimum hold after a
+      // scheduled run (issue #1046) — not a failure to start.
+      const message =
+        apiErrorCode(err) === 'SCHEDULER_JOB_BUSY'
+          ? t('scheduler.toast.busy', { job: job.displayName })
+          : apiErrorMessage(err, t('scheduler.toast.startFailed'));
+      notify(message, 'error');
     } finally {
       setRunningId(null);
     }

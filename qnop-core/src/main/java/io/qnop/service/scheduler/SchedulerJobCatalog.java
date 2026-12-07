@@ -20,6 +20,7 @@
  */
 package io.qnop.service.scheduler;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -34,6 +35,26 @@ import java.util.Optional;
  * {@code @SchedulerLock} names on the owning service methods — one source of truth, no drift.
  */
 public final class SchedulerJobCatalog {
+
+  /**
+   * How long a cron-triggered job keeps its lock at least (issue #1046). Instances fire a cron
+   * trigger on their own clocks while ShedLock compares on the database clock; a job that finishes
+   * in milliseconds would otherwise release the lock before an instance whose clock runs behind has
+   * fired, and that instance would run it again in the same tick. One minute absorbs clock skew up
+   * to a minute. No cron may fire more often than this hold, or the ticks inside it are skipped;
+   * the built-in crons fire hourly at most. A manual run asked for within that minute is refused as
+   * busy. Configurable as {@code qnop.cluster.cron-lock-at-least}; the integration tests set it to
+   * zero so that they can call a job twice in a row.
+   */
+  public static final String CRON_LOCK_AT_LEAST = "${qnop.cluster.cron-lock-at-least:PT1M}";
+
+  /**
+   * The shortest {@code lockAtMostFor} a cron-triggered job may declare, and the bound the minimum
+   * hold must stay below (issue #1046): ShedLock refuses a lock whose {@code lockAtLeastFor}
+   * exceeds its {@code lockAtMostFor}, and the job would then never run. The ArchUnit rule checks
+   * the jobs; {@code SchedulingConfiguration} checks the configured hold at start-up.
+   */
+  public static final Duration CRON_LOCK_AT_MOST_MIN = Duration.ofMinutes(5);
 
   public static final String EMAIL_VERIFICATION_TOKEN_SWEEP = "emailVerificationTokenSweep";
   public static final String PASSWORD_RESET_TOKEN_SWEEP = "passwordResetTokenSweep";

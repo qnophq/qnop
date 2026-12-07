@@ -20,10 +20,13 @@
  */
 package io.qnop.bootstrap;
 
+import io.qnop.service.scheduler.SchedulerJobCatalog;
+import java.time.Duration;
 import javax.sql.DataSource;
 import net.javacrumbs.shedlock.core.LockProvider;
 import net.javacrumbs.shedlock.provider.jdbctemplate.JdbcTemplateLockProvider;
 import net.javacrumbs.shedlock.spring.annotation.EnableSchedulerLock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,11 +52,36 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class SchedulingConfiguration {
 
   @Bean
-  LockProvider lockProvider(DataSource dataSource) {
+  LockProvider lockProvider(
+      DataSource dataSource,
+      @Value("${qnop.cluster.cron-lock-at-least:PT1M}") String cronLockAtLeast) {
+    validateCronLockAtLeast(cronLockAtLeast);
     return new JdbcTemplateLockProvider(
         JdbcTemplateLockProvider.Configuration.builder()
             .withJdbcTemplate(new JdbcTemplate(dataSource))
             .usingDbTime()
             .build());
+  }
+
+  /**
+   * Fails the start on a minimum hold ShedLock would reject on every run (issue #1046): an
+   * unparsable or negative value, or one not below the shortest {@code lockAtMostFor} of a cron
+   * job. ShedLock checks it only when a job fires, and a rejected job never runs.
+   */
+  static void validateCronLockAtLeast(String value) {
+    Duration hold;
+    try {
+      hold = Duration.parse(value);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "qnop.cluster.cron-lock-at-least is not an ISO-8601 duration (e.g. PT1M): " + value, e);
+    }
+    if (hold.isNegative() || hold.compareTo(SchedulerJobCatalog.CRON_LOCK_AT_MOST_MIN) >= 0) {
+      throw new IllegalStateException(
+          "qnop.cluster.cron-lock-at-least must be at least zero and below "
+              + SchedulerJobCatalog.CRON_LOCK_AT_MOST_MIN
+              + ": "
+              + value);
+    }
   }
 }

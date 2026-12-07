@@ -20,6 +20,7 @@
  */
 package io.qnop.service.storage;
 
+import io.qnop.service.scheduler.SchedulerJobCatalog;
 import io.qnop.service.storage.StorageConsistencyService.ConsistencyReport;
 import io.qnop.service.storage.StorageConsistencyService.OrphanView;
 import io.qnop.service.storage.StorageRemediationService.RemediationResult;
@@ -63,7 +64,10 @@ public class StorageOrphanReaper {
   }
 
   @Scheduled(cron = "${qnop.s3.orphan-reaper-cron:0 15 4 * * *}")
-  @SchedulerLock(name = "storageBucketOrphanReaper", lockAtMostFor = "PT30M")
+  @SchedulerLock(
+      name = "storageBucketOrphanReaper",
+      lockAtMostFor = "PT30M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void reap() {
     if (!properties.orphanReaperEnabled()) {
       return;

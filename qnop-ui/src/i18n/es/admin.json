@@ -302,7 +302,8 @@
       "saveFailed": "No se pudo guardar el cambio.",
       "ranWithFailure": "{{job}} se ejecutó, pero informó de un error.",
       "ran": "{{job}} se ejecutó.",
-      "startFailed": "No se pudo iniciar la tarea."
+      "startFailed": "No se pudo iniciar la tarea.",
+      "busy": "{{job}} se está ejecutando o se ejecutó hace menos de un minuto. Inténtalo de nuevo en breve."
     },
     "card": {
       "outcome": {

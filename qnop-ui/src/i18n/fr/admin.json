@@ -302,7 +302,8 @@
       "saveFailed": "La modification n’a pas pu être enregistrée.",
       "ranWithFailure": "La tâche {{job}} s’est exécutée, mais a signalé un échec.",
       "ran": "La tâche {{job}} s’est exécutée.",
-      "startFailed": "La tâche n’a pas pu être lancée."
+      "startFailed": "La tâche n’a pas pu être lancée.",
+      "busy": "{{job}} est en cours ou s’est exécutée il y a moins d’une minute. Réessayez dans un instant."
     },
     "card": {
       "outcome": {
