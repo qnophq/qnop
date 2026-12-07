@@ -57,6 +57,8 @@ The `issue_comment` trigger is filtered to PR comments only (`github.event.issue
 
 No other workflow may use `pull_request_target`; the three hardenings of the security model above still apply unchanged.
 
+**Rejected.** Switching the CLA check to `pull_request`: for fork PRs that trigger gets a read-only `GITHUB_TOKEN` and no secrets, so the action could neither comment, set the commit status nor commit signatures to `cla-signatures`. Splitting it into `pull_request` plus a privileged `workflow_run` follow-up would move the same write access into a second workflow and add an artifact hand-off to secure, without removing the trust boundary.
+
 **Consequences.** This is a second one-time bootstrap step next to the `cla-signatures` branch. The policy lives in the repository settings (Settings → Actions → Policies), not in git, so a recreated or copied repository must set it up again:
 
 ```bash
