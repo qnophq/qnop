@@ -20,6 +20,7 @@
  */
 
 import type { ReactNode } from 'react';
+import { AxiosError } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
@@ -191,6 +192,23 @@ describe('SchedulerPage', () => {
 
     const alert = await screen.findByText('The job could not be started.');
     expect(alert.closest('.MuiAlert-colorError')).toBeTruthy();
+  });
+
+  it('says a busy job is running or just ran, not that it failed to start', async () => {
+    runMutate.mockRejectedValue(
+      new AxiosError('conflict', 'ERR', undefined, undefined, {
+        status: 409,
+        data: { code: 'SCHEDULER_JOB_BUSY' },
+      } as never),
+    );
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'run-refreshTokenSweep' }));
+
+    expect(
+      await screen.findByText(
+        'Refresh token sweep is running or ran less than a minute ago. Try again shortly.',
+      ),
+    ).toBeTruthy();
   });
 
   it('explains the missing run buttons where manual runs are forbidden', async () => {

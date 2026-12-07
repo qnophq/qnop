@@ -131,7 +131,10 @@ public class NotificationDigestService {
 
   /** Hourly gate; the scheduler decides whether the job is enabled and in dry-run. */
   @Scheduled(cron = "${qnop.notifications.digest-cron:0 5 * * * *}")
-  @SchedulerLock(name = SchedulerJobCatalog.NOTIFICATION_DIGEST, lockAtMostFor = "PT30M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.NOTIFICATION_DIGEST,
+      lockAtMostFor = "PT30M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void digest() {
     scheduler.runScheduled(SchedulerJobCatalog.NOTIFICATION_DIGEST);
   }

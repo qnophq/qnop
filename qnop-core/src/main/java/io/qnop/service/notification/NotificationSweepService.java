@@ -82,7 +82,10 @@ public class NotificationSweepService {
 
   /** Off-peak cron entry point, after the review sweeps; the gate runs {@link #sweepOnce}. */
   @Scheduled(cron = "${qnop.notifications.sweep-cron:0 15 4 * * *}")
-  @SchedulerLock(name = SchedulerJobCatalog.NOTIFICATION_SWEEP, lockAtMostFor = "PT20M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.NOTIFICATION_SWEEP,
+      lockAtMostFor = "PT20M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void sweep() {
     scheduler.runScheduled(SchedulerJobCatalog.NOTIFICATION_SWEEP);
   }

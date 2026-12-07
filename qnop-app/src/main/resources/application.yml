@@ -180,6 +180,11 @@ qnop:
     # How often every instance checks whether another one changed a cached setting or OIDC
     # provider (issue #1029, ADR-0067). A change reaches all instances within this interval.
     invalidation-poll-interval: ${QNOP_CLUSTER_INVALIDATION_POLL_INTERVAL:PT2S}
+    # How long a cron-triggered job keeps its ShedLock at least (issue #1046, ADR-0029). Instances
+    # fire cron triggers on their own clocks; this absorbs clock skew between them up to its value,
+    # so a fast job cannot run twice in one tick. Must be below PT5M (checked at start-up), and no
+    # cron you configure may fire more often than this, or the ticks inside the hold are skipped.
+    cron-lock-at-least: ${QNOP_CLUSTER_CRON_LOCK_AT_LEAST:PT1M}
   metrics:
     # Optional long-lived bearer token for an unattended Prometheus (issue #962, ADR-0065). It
     # opens GET /actuator/prometheus and nothing else. Blank = off; at least 32 characters.

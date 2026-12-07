@@ -71,4 +71,19 @@ class SchedulingLockIT extends AbstractIntegrationTest {
     assertThat(afterRelease).as("the lock is acquirable again once released").isPresent();
     afterRelease.ifPresent(SimpleLock::unlock);
   }
+
+  @Test
+  void aMinimumHoldKeepsTheLockAfterAFastJobReleasesIt() {
+    // Issue #1046: an instance whose clock runs behind fires the same cron tick after a fast job
+    // on another instance has already finished. lockAtLeastFor keeps the lock until then.
+    LockConfiguration config =
+        new LockConfiguration(
+            Instant.now(), "shedlock-it-hold", Duration.ofMinutes(5), Duration.ofMinutes(1));
+
+    lockProvider.lock(config).orElseThrow().unlock();
+
+    assertThat(lockProvider.lock(config))
+        .as("the lock stays held for lockAtLeastFor after the job released it")
+        .isEmpty();
+  }
 }

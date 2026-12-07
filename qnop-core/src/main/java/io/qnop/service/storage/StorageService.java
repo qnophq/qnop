@@ -323,7 +323,10 @@ public class StorageService {
    * (issue #987): {@link #reapOrphansOnce(boolean)} opens one transaction per orphan.
    */
   @Scheduled(cron = "${qnop.s3.reaper-cron:0 30 3 * * *}")
-  @SchedulerLock(name = SchedulerJobCatalog.STORAGE_ORPHAN_REAPER, lockAtMostFor = "PT10M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.STORAGE_ORPHAN_REAPER,
+      lockAtMostFor = "PT10M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void reapOrphans() {
     scheduler.runScheduled(SchedulerJobCatalog.STORAGE_ORPHAN_REAPER);
   }

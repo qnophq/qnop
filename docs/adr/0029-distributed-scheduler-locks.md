@@ -67,3 +67,28 @@ idempotent, so there is no harm in a fast job releasing early.
 - **Leaving it (idempotent + single-node).** Correct today but a latent footgun
   for the first non-idempotent job and for scaling; the chosen option removes the
   hazard cheaply.
+
+## Amendment (2026-12-07, #1046): a minimum hold for cron jobs, enforced by ArchUnit
+
+**`lockAtLeastFor`.** The reasoning above ("no harm in a fast job releasing early") held for one
+instance, not for several. `usingDbTime()` makes the *lock* times agree, but every instance fires
+its cron trigger on its *own* clock. A sweep that finishes in milliseconds releases the lock before
+an instance whose clock runs a few hundred milliseconds behind has fired; that instance then takes
+the free lock and runs the job again in the same tick. Every cron-triggered job therefore holds its
+lock for at least one minute (`SchedulerJobCatalog.CRON_LOCK_AT_LEAST`, configurable as
+`QNOP_CLUSTER_CRON_LOCK_AT_LEAST`). That absorbs clock skew up to a minute. Two bounds follow. The
+hold must stay below every cron job's `lockAtMostFor` — ShedLock rejects the lock otherwise, on every
+run — so the start fails unless it is below `PT5M`, and the ArchUnit rule requires each cron job's
+`lockAtMostFor` to be at least that. And a cron must not fire more often than the hold, or the ticks
+inside it are skipped; the built-in crons fire hourly at most, and the docs say so for the
+configurable ones. A manual run (ADR-0045) asked for within
+that minute is refused as busy, as it is while the job runs. The job-queue poller and reaper run on
+a fixed delay rather than a cron and keep a zero minimum; the poller lock is replaced by a lease
+under #891 §2.2.
+
+**Enforced, not reviewed.** The consequence "a convention to enforce in review" is replaced by an
+ArchUnit rule (`ArchitectureRulesTest.everyScheduledMethodRunsOnceAcrossInstances`): every
+`@Scheduled` method carries `@SchedulerLock`, and every cron-triggered one sets `lockAtLeastFor`.
+The one exemption is named in the test: the clean-up of the initial-admin password file
+(`AdminInitializationRunner.removePasswordFileOnceChanged`, #905), which must run on the instance
+that wrote the file.

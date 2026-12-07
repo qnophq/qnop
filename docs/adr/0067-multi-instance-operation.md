@@ -61,15 +61,37 @@ The contract, rule by rule. Each rule names the change that put it in place.
    keeps the job queue and PostgreSQL for people and alerting; nothing reports the object store,
    whose outage shows only as failing requests.
 
+5. **A limit holds for the cluster, not per instance** (#672). With more than one instance the
+   rate-limit buckets live in PostgreSQL (`QNOP_AUTH_RATELIMIT_STORE=database`, which the Helm
+   chart sets as soon as it runs more than one replica): one upsert per attempt refills on the
+   database clock and takes a token under the row lock, so no two instances spend the last token
+   and an added instance does not multiply the limit (ADR-0027 amendment).
+
+6. **A write that another instance may make at the same moment is idempotent** (#1031). Two
+   requests carrying the same thing — the same token logged out from two tabs — can land on two
+   instances at once. Such writes are an `INSERT … ON CONFLICT DO NOTHING`, not
+   check-then-insert, so the second one is a no-op instead of a unique violation and a 500.
+
+7. **Instances that start together seed once and all come up** (#1040). First-start seeding — the
+   initial admin, the scheduler-job rows — checks and inserts in one transaction under a
+   PostgreSQL advisory lock (`pg_advisory_xact_lock`) keyed on what it seeds; whoever comes second
+   finds the rows and moves on. An "already exists" from the object store counts as success once
+   the bucket is reachable. Only the instance that created the admin knows a generated password,
+   so several instances should get `QNOP_ADMIN_PASSWORD` (the chart's `admin.existingSecret`).
+
+8. **A scheduled job runs once per tick, whichever instance's clock fires first** (#1046). Every
+   `@Scheduled` method takes its ShedLock, and a cron-triggered one keeps it for at least a minute,
+   so an instance whose clock runs behind finds it still held. An ArchUnit rule enforces both;
+   the one instance-local job is named there (ADR-0029 amendment).
+
 9. **Background work is shared by lease, not by a global lock** (#1048). Every instance runs a job
    worker that claims one job at a time with `SKIP LOCKED`, records itself as the owner and keeps
    a heartbeat lease while the job runs. Only an expired lease is reclaimed, and only the owner may
    complete or fail the job (ADR-0033 amendment).
 
-Still to come under #891, among others: shared rate-limit buckets (#672), a safe concurrent first
-start, the job-queue lease and scheduler hygiene, durable side effects instead of in-memory
-executors, graceful shutdown, schema, job and API compatibility across a rolling update, and a CI
-run with several replicas. Each adds its rule here when it lands.
+Still to come under #891, among others: durable side effects instead of in-memory executors,
+graceful shutdown, schema, job and API compatibility across a rolling update, and a CI run with
+several replicas. Each adds its rule here when it lands.
 
 ## Consequences
 

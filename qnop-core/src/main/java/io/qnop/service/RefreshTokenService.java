@@ -150,7 +150,10 @@ public class RefreshTokenService {
    * security purpose (reuse detection) is moot after expiry.
    */
   @Scheduled(cron = "0 40 3 * * *")
-  @SchedulerLock(name = SchedulerJobCatalog.REFRESH_TOKEN_SWEEP, lockAtMostFor = "PT5M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.REFRESH_TOKEN_SWEEP,
+      lockAtMostFor = "PT5M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void sweepExpired() {
     scheduler.runScheduled(SchedulerJobCatalog.REFRESH_TOKEN_SWEEP);
   }
