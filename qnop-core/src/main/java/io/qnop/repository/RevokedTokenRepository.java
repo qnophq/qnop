@@ -34,6 +34,26 @@ public interface RevokedTokenRepository extends JpaRepository<RevokedToken, UUID
   /** Denylist probe: has this (hashed) {@code jti} been revoked? */
   boolean existsByJti(String jti);
 
+  /**
+   * Denylists a {@code jti} unless it already is (issue #1031). One statement instead of check then
+   * insert: two logouts with the same token at the same moment — two tabs, a retry, two instances —
+   * both succeed, and the second simply finds the row there.
+   *
+   * @return 1 when inserted, 0 when the jti was already denylisted
+   */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      value =
+          "INSERT INTO revoked_token (id, jti, user_id, expires_at, revoked_at)"
+              + " VALUES (:id, :jti, :userId, :expiresAt, now())"
+              + " ON CONFLICT (jti) DO NOTHING",
+      nativeQuery = true)
+  int insertIfAbsent(
+      @Param("id") UUID id,
+      @Param("jti") String jti,
+      @Param("userId") UUID userId,
+      @Param("expiresAt") Instant expiresAt);
+
   /** Purges entries whose underlying token would have expired anyway (scheduled cleanup, #17). */
   @Modifying
   @Query("DELETE FROM RevokedToken r WHERE r.expiresAt < :cutoff")
