@@ -296,7 +296,8 @@
       "saveFailed": "The change could not be saved.",
       "ranWithFailure": "{{job}} ran but reported a failure.",
       "ran": "{{job}} ran.",
-      "startFailed": "The job could not be started."
+      "startFailed": "The job could not be started.",
+      "busy": "{{job}} is running or ran less than a minute ago. Try again shortly."
     },
     "card": {
       "outcome": {
