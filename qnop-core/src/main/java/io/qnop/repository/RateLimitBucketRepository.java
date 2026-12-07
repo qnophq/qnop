@@ -26,6 +26,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -41,7 +42,7 @@ public interface RateLimitBucketRepository extends JpaRepository<RateLimitBucket
    * left, or nothing when the bucket holds less than one token after its refill — the row is then
    * left untouched.
    */
-  @Transactional
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
   @Query(
       value =
           "INSERT INTO rate_limit_bucket AS b"
@@ -75,7 +76,7 @@ public interface RateLimitBucketRepository extends JpaRepository<RateLimitBucket
   List<Long> secondsUntilNextToken(@Param("key") String key);
 
   /** Gives one token back, never beyond the capacity. */
-  @Transactional
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
   @Modifying
   @Query(
       value =
@@ -85,8 +86,27 @@ public interface RateLimitBucketRepository extends JpaRepository<RateLimitBucket
   int refund(@Param("key") String key);
 
   /** Drops buckets that have refilled completely; an absent bucket is a full one. */
-  @Transactional
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
   @Modifying
   @Query(value = "DELETE FROM rate_limit_bucket WHERE expires_at < now()", nativeQuery = true)
   int deleteFull();
+
+  /** Number of buckets stored. */
+  @Query(value = "SELECT count(*) FROM rate_limit_bucket", nativeQuery = true)
+  long countBuckets();
+
+  /**
+   * Drops the buckets touched longest ago until at most {@code max} remain — the counterpart of the
+   * in-memory store's {@code max-buckets} cap, so a flood of distinct keys cannot grow the table
+   * without bound. Evicting a bucket is the same as letting it refill, as in memory.
+   */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  @Modifying
+  @Query(
+      value =
+          "DELETE FROM rate_limit_bucket WHERE bucket_key IN ("
+              + " SELECT bucket_key FROM rate_limit_bucket ORDER BY refilled_at ASC"
+              + " LIMIT GREATEST((SELECT count(*) FROM rate_limit_bucket) - :max, 0))",
+      nativeQuery = true)
+  int trimTo(@Param("max") long max);
 }

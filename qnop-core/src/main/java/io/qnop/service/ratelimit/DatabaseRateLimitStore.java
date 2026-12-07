@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -37,27 +38,34 @@ import org.springframework.stereotype.Service;
  * does so as soon as it runs more than one replica.
  *
  * <p>One upsert per attempt on the authentication paths (login, refresh, registration, password
- * reset, usage tracking). Buckets that have refilled completely are deleted at most every {@value
- * #SWEEP_INTERVAL_MINUTES} minutes per instance, on the request that comes due.
+ * reset, usage tracking). At most once a minute per instance, on the request that comes due,
+ * buckets that have refilled completely are deleted and the table is trimmed to {@code
+ * qnop.auth.rate-limit.max-buckets} (default 100 000), dropping the buckets touched longest ago —
+ * the same bound and eviction as the in-memory store, so a flood of distinct keys cannot grow it
+ * without limit.
  */
 @Service
 public class DatabaseRateLimitStore implements RateLimitStore {
 
-  static final long SWEEP_INTERVAL_MINUTES = 10;
+  static final Duration SWEEP_INTERVAL = Duration.ofMinutes(1);
 
   private static final Logger log = LoggerFactory.getLogger(DatabaseRateLimitStore.class);
 
   private final RateLimitBucketRepository buckets;
+  private final long maxBuckets;
   private final Clock clock;
   private final AtomicLong nextSweepMillis = new AtomicLong();
 
   @Autowired
-  public DatabaseRateLimitStore(RateLimitBucketRepository buckets) {
-    this(buckets, Clock.systemUTC());
+  public DatabaseRateLimitStore(
+      RateLimitBucketRepository buckets,
+      @Value("${qnop.auth.rate-limit.max-buckets:100000}") long maxBuckets) {
+    this(buckets, maxBuckets, Clock.systemUTC());
   }
 
-  DatabaseRateLimitStore(RateLimitBucketRepository buckets, Clock clock) {
+  DatabaseRateLimitStore(RateLimitBucketRepository buckets, long maxBuckets, Clock clock) {
     this.buckets = buckets;
+    this.maxBuckets = maxBuckets;
     this.clock = clock;
   }
 
@@ -80,13 +88,19 @@ public class DatabaseRateLimitStore implements RateLimitStore {
   private void sweepWhenDue() {
     long now = clock.millis();
     long due = nextSweepMillis.get();
-    if (now < due
-        || !nextSweepMillis.compareAndSet(
-            due, now + Duration.ofMinutes(SWEEP_INTERVAL_MINUTES).toMillis())) {
+    if (now < due || !nextSweepMillis.compareAndSet(due, now + SWEEP_INTERVAL.toMillis())) {
       return;
     }
     try {
       int removed = buckets.deleteFull();
+      if (buckets.countBuckets() > maxBuckets) {
+        int evicted = buckets.trimTo(maxBuckets);
+        log.warn(
+            "More than {} rate-limit buckets; dropped the {} touched longest ago. Many distinct"
+                + " clients, or one rotating its address — check trusted-proxy-cidrs.",
+            maxBuckets,
+            evicted);
+      }
       log.debug("Removed {} refilled rate-limit bucket(s)", removed);
     } catch (RuntimeException e) {
       // Housekeeping only: a failed sweep must not fail the request it rode on.

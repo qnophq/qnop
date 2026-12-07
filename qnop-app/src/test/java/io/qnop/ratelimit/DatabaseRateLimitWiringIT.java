@@ -68,7 +68,8 @@ class DatabaseRateLimitWiringIT extends AbstractIntegrationTest {
   @DisplayName("the login limit is kept in the database and still refuses with Retry-After")
   void loginLimitUsesTheSharedTable() throws Exception {
     for (int attempt = 1; attempt <= LOGIN_LIMIT; attempt++) {
-      assertThat(login(attempt).statusCode()).as("attempt %d", attempt).isNotEqualTo(429);
+      // 401, not merely "not 429": a failing store must not hide behind any other status.
+      assertThat(login(attempt).statusCode()).as("attempt %d", attempt).isEqualTo(401);
     }
     var refused = login(LOGIN_LIMIT + 1);
 

@@ -39,6 +39,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Rate-limit buckets in PostgreSQL hold across instances (issue #672, ADR-0027 amendment). Two
@@ -48,9 +50,10 @@ class DatabaseRateLimitStoreIT extends AbstractIntegrationTest {
 
   @Autowired RateLimitBucketRepository buckets;
   @Autowired JdbcTemplate jdbc;
+  @Autowired PlatformTransactionManager transactions;
 
   private RateLimitStore instance() {
-    return new DatabaseRateLimitStore(buckets);
+    return new DatabaseRateLimitStore(buckets, 100_000);
   }
 
   private static String key() {
@@ -148,6 +151,41 @@ class DatabaseRateLimitStoreIT extends AbstractIntegrationTest {
     } finally {
       pool.shutdownNow();
     }
+  }
+
+  @Test
+  @DisplayName("the table is trimmed to max-buckets, dropping the buckets touched longest ago")
+  void tableIsBoundedLikeTheMemoryStore() {
+    jdbc.update("DELETE FROM rate_limit_bucket");
+    String oldest = key();
+    instance().tryConsume(oldest, 5, 600);
+    jdbc.update(
+        "UPDATE rate_limit_bucket SET refilled_at = now() - interval '1 hour' WHERE bucket_key = ?",
+        oldest);
+    String newer = key();
+    String newest = key();
+    instance().tryConsume(newer, 5, 600);
+    instance().tryConsume(newest, 5, 600);
+
+    buckets.trimTo(2);
+
+    assertThat(buckets.existsById(oldest)).isFalse();
+    assertThat(buckets.existsById(newer)).isTrue();
+    assertThat(buckets.existsById(newest)).isTrue();
+  }
+
+  @Test
+  @DisplayName("a token spent inside a transaction that rolls back stays spent")
+  void consumptionSurvivesTheCallersRollback() {
+    String key = key();
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(
+            status -> {
+              instance().tryConsume(key, 1, 600);
+              status.setRollbackOnly();
+            });
+
+    assertThat(instance().tryConsume(key, 1, 600).consumed()).isFalse();
   }
 
   @Test
