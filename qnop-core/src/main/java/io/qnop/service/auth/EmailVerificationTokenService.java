@@ -146,7 +146,10 @@ public class EmailVerificationTokenService {
    * transaction around {@link #sweepOnce()}.
    */
   @Scheduled(cron = "0 30 3 * * *")
-  @SchedulerLock(name = SchedulerJobCatalog.EMAIL_VERIFICATION_TOKEN_SWEEP, lockAtMostFor = "PT5M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.EMAIL_VERIFICATION_TOKEN_SWEEP,
+      lockAtMostFor = "PT5M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void sweep() {
     scheduler.runScheduled(SchedulerJobCatalog.EMAIL_VERIFICATION_TOKEN_SWEEP);
   }

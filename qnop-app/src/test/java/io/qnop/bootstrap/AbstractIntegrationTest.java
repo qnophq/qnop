@@ -80,6 +80,9 @@ public abstract class AbstractIntegrationTest {
     registry.add("qnop.notifications.sync-dispatch", () -> "true");
     registry.add("qnop.events.sync-dispatch", () -> "true");
     registry.add("qnop.cors.allowed-origins", () -> "http://localhost:5173");
+    // Tests call a cron job twice in a row; the production minimum hold (issue #1046) would turn
+    // the second call into a silent no-op.
+    registry.add("qnop.cluster.cron-lock-at-least", () -> "PT0S");
     // Effectively disable the background job poller/reaper in tests (interval == initial delay ==
     // 1h): tests drive the queue via direct poll()/reap() calls, so a stray scheduled tick must not
     // race them (ADR-0033).

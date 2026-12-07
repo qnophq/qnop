@@ -35,6 +35,18 @@ import java.util.Optional;
  */
 public final class SchedulerJobCatalog {
 
+  /**
+   * How long a cron-triggered job keeps its lock at least (issue #1046). Instances fire a cron
+   * trigger on their own clocks while ShedLock compares on the database clock; a job that finishes
+   * in milliseconds would otherwise release the lock before an instance whose clock runs behind has
+   * fired, and that instance would run it again in the same tick. One minute absorbs clock skew up
+   * to a minute and stays below the shortest cron interval (the hourly digest). A manual run asked
+   * for within that minute is refused as busy. Configurable as {@code
+   * qnop.cluster.cron-lock-at-least}; the integration tests set it to zero so that they can call a
+   * job twice in a row.
+   */
+  public static final String CRON_LOCK_AT_LEAST = "${qnop.cluster.cron-lock-at-least:PT1M}";
+
   public static final String EMAIL_VERIFICATION_TOKEN_SWEEP = "emailVerificationTokenSweep";
   public static final String PASSWORD_RESET_TOKEN_SWEEP = "passwordResetTokenSweep";
   public static final String REFRESH_TOKEN_SWEEP = "refreshTokenSweep";

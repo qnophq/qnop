@@ -131,7 +131,10 @@ public class TokenRevocationService {
    * {@code exp} validation regardless, so dropping its denylist row is safe.
    */
   @Scheduled(cron = "0 45 3 * * *")
-  @SchedulerLock(name = SchedulerJobCatalog.REVOKED_TOKEN_SWEEP, lockAtMostFor = "PT5M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.REVOKED_TOKEN_SWEEP,
+      lockAtMostFor = "PT5M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void sweepExpired() {
     scheduler.runScheduled(SchedulerJobCatalog.REVOKED_TOKEN_SWEEP);
   }

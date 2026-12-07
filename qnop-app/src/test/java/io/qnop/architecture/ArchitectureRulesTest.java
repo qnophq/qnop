@@ -20,14 +20,22 @@
  */
 package io.qnop.architecture;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.junit.jupiter.api.Test;
+import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Enforces the layered architecture (ADR-0004): web → service → repository → entity, with two
@@ -196,5 +204,49 @@ class ArchitectureRulesTest {
                 "io.qnop.api..");
 
     rule.check(QNOP_CLASSES);
+  }
+
+  /**
+   * The one scheduled method that must run on every instance: it deletes the initial-admin password
+   * file, which exists only on the instance that wrote it (issue #905).
+   */
+  private static final String INSTANCE_LOCAL_SCHEDULED =
+      "io.qnop.bootstrap.AdminInitializationRunner.removePasswordFileOnceChanged()";
+
+  @Test
+  void everyScheduledMethodRunsOnceAcrossInstances() {
+    // ADR-0029 / issue #1046: a @Scheduled method without @SchedulerLock runs on every instance.
+    ArchRule rule =
+        methods()
+            .that()
+            .areAnnotatedWith(Scheduled.class)
+            .and(
+                DescribedPredicate.describe(
+                    "are not instance-local",
+                    (JavaMethod m) -> !m.getFullName().endsWith(INSTANCE_LOCAL_SCHEDULED)))
+            .should()
+            .beAnnotatedWith(SchedulerLock.class)
+            .andShould(holdTheirLockAcrossClockSkewWhenCronTriggered());
+
+    rule.check(QNOP_CLASSES);
+  }
+
+  private static ArchCondition<JavaMethod> holdTheirLockAcrossClockSkewWhenCronTriggered() {
+    return new ArchCondition<>("set lockAtLeastFor when cron-triggered") {
+      @Override
+      public void check(JavaMethod method, ConditionEvents events) {
+        Scheduled scheduled = method.getAnnotationOfType(Scheduled.class);
+        if (scheduled.cron().isEmpty() || !method.isAnnotatedWith(SchedulerLock.class)) {
+          return;
+        }
+        String atLeast = method.getAnnotationOfType(SchedulerLock.class).lockAtLeastFor();
+        events.add(
+            new SimpleConditionEvent(
+                method,
+                !atLeast.isEmpty(),
+                method.getFullName()
+                    + " is cron-triggered but leaves lockAtLeastFor unset (issue #1046)"));
+      }
+    };
   }
 }

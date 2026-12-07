@@ -96,7 +96,10 @@ public class ReviewArchiveService {
 
   /** Off-peak cron entry point; the gate runs the registered {@link #archiveOnce} work. */
   @Scheduled(cron = "${qnop.review.archive-cron:0 50 3 * * *}")
-  @SchedulerLock(name = SchedulerJobCatalog.REVIEW_ARCHIVE, lockAtMostFor = "PT10M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.REVIEW_ARCHIVE,
+      lockAtMostFor = "PT10M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void archive() {
     scheduler.runScheduled(SchedulerJobCatalog.REVIEW_ARCHIVE);
   }

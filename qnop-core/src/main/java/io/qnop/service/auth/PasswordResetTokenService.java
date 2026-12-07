@@ -106,7 +106,10 @@ public class PasswordResetTokenService {
    * #sweepOnce()}.
    */
   @Scheduled(cron = "0 35 3 * * *")
-  @SchedulerLock(name = SchedulerJobCatalog.PASSWORD_RESET_TOKEN_SWEEP, lockAtMostFor = "PT5M")
+  @SchedulerLock(
+      name = SchedulerJobCatalog.PASSWORD_RESET_TOKEN_SWEEP,
+      lockAtMostFor = "PT5M",
+      lockAtLeastFor = SchedulerJobCatalog.CRON_LOCK_AT_LEAST)
   public void sweep() {
     scheduler.runScheduled(SchedulerJobCatalog.PASSWORD_RESET_TOKEN_SWEEP);
   }
