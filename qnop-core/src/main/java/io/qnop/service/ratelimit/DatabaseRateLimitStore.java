@@ -24,12 +24,16 @@ import io.qnop.repository.RateLimitBucketRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Rate-limit buckets in PostgreSQL, shared by every instance (issue #672, ADR-0027 amendment): with
@@ -48,6 +52,7 @@ import org.springframework.stereotype.Service;
 public class DatabaseRateLimitStore implements RateLimitStore {
 
   static final Duration SWEEP_INTERVAL = Duration.ofMinutes(1);
+  static final int SWEEP_BATCH = 10_000;
 
   private static final Logger log = LoggerFactory.getLogger(DatabaseRateLimitStore.class);
 
@@ -55,6 +60,7 @@ public class DatabaseRateLimitStore implements RateLimitStore {
   private final long maxBuckets;
   private final Clock clock;
   private final AtomicLong nextSweepMillis = new AtomicLong();
+  private final AtomicBoolean warnedAboutTransaction = new AtomicBoolean();
 
   @Autowired
   public DatabaseRateLimitStore(
@@ -71,18 +77,48 @@ public class DatabaseRateLimitStore implements RateLimitStore {
 
   @Override
   public Consumption tryConsume(String bucketKey, int capacity, long windowSeconds) {
+    warnIfInsideATransaction();
     sweepWhenDue();
-    List<Double> left = buckets.consume(bucketKey, capacity, windowSeconds);
-    if (!left.isEmpty()) {
-      return Consumption.allowed((long) Math.floor(left.get(0)));
+    try {
+      List<Double> left = buckets.consume(bucketKey, capacity, windowSeconds);
+      if (!left.isEmpty()) {
+        return Consumption.allowed((long) Math.floor(left.get(0)));
+      }
+      List<Long> wait = buckets.secondsUntilNextToken(bucketKey);
+      return Consumption.refused(wait.isEmpty() ? 1 : wait.get(0));
+    } catch (DataAccessException | TransactionException e) {
+      // Fail open: the limited endpoints themselves need the database (a login reads the user, a
+      // refresh its token), so while it is unreachable there is nothing to brute-force — and a
+      // rate limiter that turns a database hiccup into 500s for every caller, usage tracking
+      // included, would make the outage worse. Logged so the gap is visible.
+      log.warn("Rate-limit store unavailable, letting the request through: {}", e.toString());
+      return Consumption.allowed(0);
     }
-    List<Long> wait = buckets.secondsUntilNextToken(bucketKey);
-    return Consumption.refused(wait.isEmpty() ? 1 : wait.get(0));
   }
 
   @Override
   public void refund(String bucketKey) {
-    buckets.refund(bucketKey);
+    try {
+      buckets.refund(bucketKey);
+    } catch (DataAccessException | TransactionException e) {
+      log.warn("Rate-limit store unavailable, refund skipped: {}", e.toString());
+    }
+  }
+
+  /**
+   * The bucket statements run in transactions of their own (REQUIRES_NEW), so a token stays spent
+   * whatever the caller's transaction does. Called from inside one, a request would hold two pooled
+   * connections at once; today every caller is a filter or controller outside any transaction, and
+   * this says so loudly should that change.
+   */
+  private void warnIfInsideATransaction() {
+    if (TransactionSynchronizationManager.isActualTransactionActive()
+        && !warnedAboutTransaction.getAndSet(true)) {
+      log.warn(
+          "A rate limit was checked inside a transaction: each such request holds two database"
+              + " connections. Check the limit before opening the transaction.",
+          new IllegalStateException("rate limit checked inside a transaction"));
+    }
   }
 
   private void sweepWhenDue() {
@@ -92,7 +128,7 @@ public class DatabaseRateLimitStore implements RateLimitStore {
       return;
     }
     try {
-      int removed = buckets.deleteFull();
+      int removed = buckets.deleteFull(SWEEP_BATCH);
       if (buckets.countBuckets() > maxBuckets) {
         int evicted = buckets.trimTo(maxBuckets);
         log.warn(

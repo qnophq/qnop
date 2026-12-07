@@ -34,8 +34,8 @@ imagePullSecrets: []
 replicaCount: 1
 
 multiInstance:
-  # -- Running more than one replica is not yet safe (issue #891: the OIDC login keeps its
-  # state in an in-memory session, settings are cached per pod, rate limits count per pod).
+  # -- Running more than one replica is not yet supported: some items of issue #891 — a safe
+  # concurrent first start, the job-queue lease, rolling-update compatibility — are still open.
   # The chart refuses `replicaCount > 1` or an enabled autoscaler until you set this to true,
   # stating that you have read #891 and accept those limits.
   acknowledged: false

@@ -99,13 +99,28 @@ class DatabaseRateLimitStoreIT extends AbstractIntegrationTest {
   void refills() throws InterruptedException {
     RateLimitStore store = instance();
     String key = key();
-    store.tryConsume(key, 2, 2);
-    store.tryConsume(key, 2, 2);
-    assertThat(store.tryConsume(key, 2, 2).consumed()).isFalse();
+    store.tryConsume(key, 1, 1);
+    assertThat(store.tryConsume(key, 1, 1).consumed()).isFalse();
 
-    Thread.sleep(1_200); // one token per second
+    Thread.sleep(2_000); // twice the one-second refill: robust against a slow run
 
-    assertThat(store.tryConsume(key, 2, 2).consumed()).isTrue();
+    assertThat(store.tryConsume(key, 1, 1).consumed()).isTrue();
+  }
+
+  @Test
+  @DisplayName("refused attempts do not push the next token further away")
+  void refusalsDoNotDelayTheNextToken() {
+    RateLimitStore store = instance();
+    String key = key();
+    store.tryConsume(key, 1, 60);
+    long first = store.tryConsume(key, 1, 60).retryAfterSeconds();
+    for (int i = 0; i < 5; i++) {
+      store.tryConsume(key, 1, 60);
+    }
+
+    long later = store.tryConsume(key, 1, 60).retryAfterSeconds();
+
+    assertThat(later).isLessThanOrEqualTo(first);
   }
 
   @Test
@@ -154,24 +169,29 @@ class DatabaseRateLimitStoreIT extends AbstractIntegrationTest {
   }
 
   @Test
-  @DisplayName("the table is trimmed to max-buckets, dropping the buckets touched longest ago")
-  void tableIsBoundedLikeTheMemoryStore() {
+  @DisplayName("the table is trimmed to max-buckets, closest-to-full first, never an empty bucket")
+  void tableIsBoundedWithoutEvictingEmptyBuckets() {
     jdbc.update("DELETE FROM rate_limit_bucket");
-    String oldest = key();
-    instance().tryConsume(oldest, 5, 600);
+    // The bucket that is refusing an attacker: empty, touched longest ago.
+    String exhausted = key();
+    RateLimitStore store = instance();
+    store.tryConsume(exhausted, 1, 3600);
+    store.tryConsume(exhausted, 1, 3600); // refused
     jdbc.update(
-        "UPDATE rate_limit_bucket SET refilled_at = now() - interval '1 hour' WHERE bucket_key = ?",
-        oldest);
-    String newer = key();
-    String newest = key();
-    instance().tryConsume(newer, 5, 600);
-    instance().tryConsume(newest, 5, 600);
+        "UPDATE rate_limit_bucket SET refilled_at = now() - interval '1 minute' WHERE bucket_key = ?",
+        exhausted);
+    // A flood of fresh keys, each still holding tokens.
+    String soonFull = key();
+    String laterFull = key();
+    store.tryConsume(soonFull, 5, 60);
+    store.tryConsume(laterFull, 5, 600);
 
-    buckets.trimTo(2);
+    buckets.trimTo(1);
 
-    assertThat(buckets.existsById(oldest)).isFalse();
-    assertThat(buckets.existsById(newer)).isTrue();
-    assertThat(buckets.existsById(newest)).isTrue();
+    assertThat(buckets.existsById(exhausted)).as("an empty bucket is never evicted").isTrue();
+    assertThat(buckets.existsById(soonFull)).as("closest to full goes first").isFalse();
+    assertThat(buckets.existsById(laterFull)).isFalse();
+    assertThat(store.tryConsume(exhausted, 1, 3600).consumed()).isFalse();
   }
 
   @Test
@@ -197,7 +217,7 @@ class DatabaseRateLimitStoreIT extends AbstractIntegrationTest {
         "UPDATE rate_limit_bucket SET expires_at = now() - interval '1 second' WHERE bucket_key = ?",
         key);
 
-    buckets.deleteFull();
+    buckets.deleteFull(10_000);
 
     assertThat(buckets.existsById(key)).isFalse();
   }

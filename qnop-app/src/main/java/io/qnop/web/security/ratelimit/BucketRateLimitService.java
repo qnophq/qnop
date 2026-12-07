@@ -80,13 +80,20 @@ public class BucketRateLimitService {
       DatabaseRateLimitStore database,
       AuthMeters meters) {
     return new BucketRateLimitService(
-        select(storeName, new InMemoryRateLimitStore(properties), database), meters);
+        isDatabase(storeName) ? database : new InMemoryRateLimitStore(properties), meters);
+  }
+
+  private static boolean isDatabase(String storeName) {
+    return "database".equals(normalise(storeName));
+  }
+
+  private static String normalise(String storeName) {
+    return storeName == null ? "" : storeName.trim().toLowerCase(Locale.ROOT);
   }
 
   private static RateLimitStore select(
       String storeName, InMemoryRateLimitStore memory, DatabaseRateLimitStore database) {
-    String name = storeName == null ? "" : storeName.trim().toLowerCase(Locale.ROOT);
-    return switch (name) {
+    return switch (normalise(storeName)) {
       case "", "memory" -> memory;
       case "database" -> {
         log.info("Rate-limit buckets are kept in the database and shared by every instance.");
@@ -117,6 +124,18 @@ public class BucketRateLimitService {
    *     RateLimitResult.Rejected} with the seconds to wait before the next token refills
    */
   public RateLimitResult tryConsume(String scope, String key, int maxAttempts, long windowSeconds) {
+    if (maxAttempts < 1 || windowSeconds < 1) {
+      // Bucket4j refuses such a bucket; the database store would divide by zero. A misconfigured
+      // limit, so fail loudly rather than silently allow or block everything.
+      throw new IllegalArgumentException(
+          "Rate limit '"
+              + scope
+              + "' needs at least 1 attempt per at least 1 second, got "
+              + maxAttempts
+              + " per "
+              + windowSeconds
+              + "s");
+    }
     Consumption consumption = store.tryConsume(scope + ":" + key, maxAttempts, windowSeconds);
     if (consumption.consumed()) {
       return new RateLimitResult.Allowed(consumption.remainingTokens());

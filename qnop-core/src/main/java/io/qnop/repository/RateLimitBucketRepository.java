@@ -51,14 +51,14 @@ public interface RateLimitBucketRepository extends JpaRepository<RateLimitBucket
               + " now() + make_interval(secs => :window))"
               + " ON CONFLICT (bucket_key) DO UPDATE SET"
               + " tokens = LEAST(EXCLUDED.capacity, b.tokens"
-              + " + EXTRACT(EPOCH FROM now() - b.refilled_at) * EXCLUDED.capacity"
+              + " + GREATEST(0, EXTRACT(EPOCH FROM now() - b.refilled_at)) * EXCLUDED.capacity"
               + " / EXCLUDED.window_seconds) - 1,"
               + " capacity = EXCLUDED.capacity,"
               + " window_seconds = EXCLUDED.window_seconds,"
-              + " refilled_at = now(),"
+              + " refilled_at = GREATEST(b.refilled_at, now()),"
               + " expires_at = now() + make_interval(secs => EXCLUDED.window_seconds)"
               + " WHERE LEAST(EXCLUDED.capacity, b.tokens"
-              + " + EXTRACT(EPOCH FROM now() - b.refilled_at) * EXCLUDED.capacity"
+              + " + GREATEST(0, EXTRACT(EPOCH FROM now() - b.refilled_at)) * EXCLUDED.capacity"
               + " / EXCLUDED.window_seconds) >= 1"
               + " RETURNING tokens",
       nativeQuery = true)
@@ -69,7 +69,8 @@ public interface RateLimitBucketRepository extends JpaRepository<RateLimitBucket
   @Query(
       value =
           "SELECT GREATEST(1, CEIL((1 - LEAST(capacity, tokens"
-              + " + EXTRACT(EPOCH FROM now() - refilled_at) * capacity / window_seconds))"
+              + " + GREATEST(0, EXTRACT(EPOCH FROM now() - refilled_at)) * capacity"
+              + " / window_seconds))"
               + " * window_seconds / capacity))::bigint"
               + " FROM rate_limit_bucket WHERE bucket_key = :key",
       nativeQuery = true)
@@ -85,27 +86,43 @@ public interface RateLimitBucketRepository extends JpaRepository<RateLimitBucket
       nativeQuery = true)
   int refund(@Param("key") String key);
 
-  /** Drops buckets that have refilled completely; an absent bucket is a full one. */
+  /**
+   * Drops up to {@code batch} buckets that have refilled completely; an absent bucket is a full
+   * one. Batched, so one sweep on a request thread never turns into a long-running delete.
+   */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   @Modifying
-  @Query(value = "DELETE FROM rate_limit_bucket WHERE expires_at < now()", nativeQuery = true)
-  int deleteFull();
+  @Query(
+      value =
+          "DELETE FROM rate_limit_bucket WHERE ctid IN (SELECT ctid FROM rate_limit_bucket"
+              + " WHERE expires_at < now() LIMIT :batch)",
+      nativeQuery = true)
+  int deleteFull(@Param("batch") int batch);
 
   /** Number of buckets stored. */
   @Query(value = "SELECT count(*) FROM rate_limit_bucket", nativeQuery = true)
   long countBuckets();
 
   /**
-   * Drops the buckets touched longest ago until at most {@code max} remain — the counterpart of the
-   * in-memory store's {@code max-buckets} cap, so a flood of distinct keys cannot grow the table
-   * without bound. Evicting a bucket is the same as letting it refill, as in memory.
+   * Drops buckets until at most {@code max} remain — the counterpart of the in-memory store's
+   * {@code max-buckets} cap, so a flood of distinct keys cannot grow the table without bound.
+   *
+   * <p>It evicts the buckets closest to full first ({@code expires_at}), and <b>never one that is
+   * empty</b>: evicting a bucket is the same as refilling it, so an attacker who floods the table
+   * with fresh keys must not be able to get his own exhausted bucket — the one that is refusing him
+   * — thrown out. Refused attempts do not touch a row, so "touched longest ago" would have picked
+   * exactly those. If every bucket is empty the table may exceed {@code max} until they refill.
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   @Modifying
   @Query(
       value =
           "DELETE FROM rate_limit_bucket WHERE bucket_key IN ("
-              + " SELECT bucket_key FROM rate_limit_bucket ORDER BY refilled_at ASC"
+              + " SELECT bucket_key FROM rate_limit_bucket"
+              + " WHERE LEAST(capacity, tokens"
+              + " + GREATEST(0, EXTRACT(EPOCH FROM now() - refilled_at)) * capacity"
+              + " / window_seconds) >= 1"
+              + " ORDER BY expires_at ASC"
               + " LIMIT GREATEST((SELECT count(*) FROM rate_limit_bucket) - :max, 0))",
       nativeQuery = true)
   int trimTo(@Param("max") long max);

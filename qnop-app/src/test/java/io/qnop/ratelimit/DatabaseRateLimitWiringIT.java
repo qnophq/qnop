@@ -80,5 +80,11 @@ class DatabaseRateLimitWiringIT extends AbstractIntegrationTest {
             "SELECT count(*) FROM rate_limit_bucket WHERE bucket_key LIKE 'login:%'",
             Integer.class);
     assertThat(rows).isPositive();
+    // The per-account limits share the table too, not a store of their own in memory.
+    Integer accountRows =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM rate_limit_bucket WHERE bucket_key LIKE 'login-account%'",
+            Integer.class);
+    assertThat(accountRows).isPositive();
   }
 }

@@ -28,8 +28,11 @@ databaseChangeLog:
                   name: expires_at
                   type: TIMESTAMP WITH TIME ZONE
                   constraints: { nullable: false }
-        - createIndex:
+        # No index besides the key: expires_at and refilled_at change on every attempt, and an
+        # index on either would make every update non-HOT on the login and refresh paths. The
+        # once-a-minute sweep scans the table instead. Free space per page keeps updates HOT.
+        - sql:
+            sql: ALTER TABLE rate_limit_bucket SET (fillfactor = 70)
+      rollback:
+        - dropTable:
             tableName: rate_limit_bucket
-            indexName: ix_rate_limit_bucket_expires_at
-            columns:
-              - column: { name: expires_at }

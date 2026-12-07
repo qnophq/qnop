@@ -204,3 +204,14 @@ PostgreSQL, not Redis: ADR-0013 defers Redis, and ShedLock (ADR-0029) and the jo
 already settled cluster coordination in the database. The cost is one small write per rate-limited
 request, which is why a single instance keeps the in-memory default. The Helm chart switches to
 `database` whenever more than one replica can run.
+
+Review details of the `database` store (PR #1039):
+
+- **Bounded** like the in-memory store: once a minute per instance a sweep deletes fully refilled
+  buckets (batched) and trims the table to `max-buckets`, dropping the buckets touched longest ago.
+- **No secondary index**: the timestamps change on every attempt, and an index on them would make
+  every update non-HOT on the login and refresh paths; the table is created with `fillfactor = 70`.
+- **Fails open**: if the store cannot be reached, the request goes through and a warning is logged.
+  The limited endpoints need the database themselves, so nothing can be brute-forced meanwhile, and
+  turning a database hiccup into 500s for every caller would make the outage worse.
+- A limit below one attempt per second-long window is refused at the call, in both stores.

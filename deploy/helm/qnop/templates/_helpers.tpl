@@ -179,7 +179,7 @@ Arguments: dict "ctx" . "secret" name "key" key "value" given "generate" freshVa
 
 {{- define "qnop.validate" -}}
 {{- if and (or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled) (not .Values.multiInstance.acknowledged) }}
-{{- fail "More than one qnop replica is not yet safe: the OIDC login keeps its state in an in-memory session, settings are cached per pod and rate limits count per pod (https://github.com/qnophq/qnop/issues/891). Set multiInstance.acknowledged=true to run several replicas anyway." }}
+{{- fail "More than one qnop replica is not yet supported: some items of https://github.com/qnophq/qnop/issues/891 are still open (a safe concurrent first start, the job-queue lease, rolling-update compatibility). Set multiInstance.acknowledged=true to run several replicas anyway." }}
 {{- end }}
 {{- if and .Values.ingress.enabled (not .Values.ingress.host) }}
 {{- fail "ingress.host is required while the ingress is enabled (e.g. --set ingress.host=qnop.example.com), or set ingress.enabled=false" }}
