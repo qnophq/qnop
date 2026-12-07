@@ -25,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.micrometer.core.instrument.Timer;
@@ -46,6 +48,7 @@ import org.junit.jupiter.api.Test;
 class JobServiceMetersTest {
 
   private static final String TYPE = "test.job";
+  private static final String WORKER = "worker-a";
 
   private final JobRepository repository = mock(JobRepository.class);
   private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -53,7 +56,12 @@ class JobServiceMetersTest {
 
   private JobService serviceWith(JobHandler handler) {
     return new JobService(
-        repository, mock(JobEnqueuer.class), List.of(handler), new JobMeters(registry));
+        repository,
+        mock(JobEnqueuer.class),
+        List.of(handler),
+        new JobMeters(registry),
+        Duration.ofMinutes(2),
+        WORKER);
   }
 
   private static JobHandler handler(Runnable work) {
@@ -73,6 +81,8 @@ class JobServiceMetersTest {
   private void givenRunningJob(int attempts, int maxAttempts, Duration dueSince) {
     Job job = mock(Job.class);
     when(job.getStatus()).thenReturn(JobStatus.RUNNING);
+    when(job.getLockedBy()).thenReturn(WORKER);
+    when(repository.completeIfOwned(id, WORKER)).thenReturn(true);
     when(job.getType()).thenReturn(TYPE);
     when(job.getPayload()).thenReturn("{}");
     when(job.getAttempts()).thenReturn(attempts);
@@ -164,9 +174,59 @@ class JobServiceMetersTest {
   }
 
   @Test
+  @DisplayName("a job another worker holds is not run and not measured (issue #1048)")
+  void skipsAJobAnotherWorkerHolds() {
+    givenRunningJob(1, 5, Duration.ZERO);
+    when(repository.findById(id).orElseThrow().getLockedBy()).thenReturn("worker-b");
+
+    serviceWith(handler(JobServiceMetersTest::fail)).runOne(id);
+
+    assertThat(registry.find(JobMeters.QUEUE_WAIT).timers()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("a job whose lease was lost while it ran is not counted as a success")
+  void aLostLeaseIsNotASuccess() {
+    givenRunningJob(1, 5, Duration.ZERO);
+    when(repository.completeIfOwned(id, WORKER)).thenReturn(false);
+
+    serviceWith(handler(() -> {})).runOne(id);
+
+    assertThat(execution("success")).isNull();
+  }
+
+  @Test
+  @DisplayName("a failure is not recorded on a job another worker now holds")
+  void noFailureRecordedForAnotherWorkersJob() {
+    givenRunningJob(1, 5, Duration.ZERO);
+    Job job = repository.findById(id).orElseThrow();
+    when(job.getLockedBy()).thenReturn("worker-b");
+
+    serviceWith(handler(() -> {})).recordFailure(id, new IllegalStateException("late"));
+
+    verify(job, never()).scheduleRetry(any(), any());
+    verify(job, never()).markFailed(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName("a lease shorter than ten seconds is refused")
+  void refusesATinyLease() {
+    assertThatThrownBy(
+            () ->
+                new JobService(
+                    repository,
+                    mock(JobEnqueuer.class),
+                    List.of(),
+                    new JobMeters(registry),
+                    Duration.ofSeconds(5)))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
   @DisplayName("counts the jobs the reaper returns to the queue")
   void countsReapedJobs() {
-    when(repository.reapStaleRunning(any(), any())).thenReturn(3);
+    when(repository.reapExpiredLeases(120)).thenReturn(3);
 
     serviceWith(handler(() -> {})).reapStale();
 

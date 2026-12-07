@@ -30,19 +30,22 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The durable async job queue (issue #242, ADR-0033). {@link #enqueue} writes a job in the caller's
- * transaction (outbox); {@link JobQueuePoller} then drives execution by calling {@link
- * #claimBatch}, {@link #runOne} and {@link #recordFailure} — kept as separate transactional units
- * (not self-invoked) so a handler failure rolls back its own effects without losing the failure
+ * transaction (outbox); {@link JobQueuePoller} then drives execution by calling {@link #claimNext},
+ * {@link #runOne} and {@link #recordFailure} — kept as separate transactional units (not
+ * self-invoked) so a handler failure rolls back its own effects without losing the failure
  * bookkeep, and so {@link #reapStale} can recover jobs stranded {@code RUNNING} by a crash.
  * Handlers are dispatched by {@code Job.type} and must be idempotent.
  *
@@ -53,28 +56,55 @@ import org.springframework.transaction.annotation.Transactional;
  * transaction. Handler-effects and {@code DONE} are therefore no longer one atomic unit — the
  * mandatory idempotency (a re-run after a crash between the two is a no-op) is what keeps this
  * safe.
+ *
+ * <p><strong>Workers and leases (issue #1048).</strong> Every instance runs its own worker, named
+ * by {@link #workerId()}. It claims one job at a time; the claim records the worker as the job's
+ * owner and starts its lease, which the worker's heartbeat extends while the handler runs. The
+ * reaper reclaims a job only once its lease has run out — a worker that stopped — and a worker that
+ * lost its lease writes neither {@code DONE} nor a failure over the instance that now runs the job.
  */
 @Service
 public class JobService {
 
   private static final Logger log = LoggerFactory.getLogger(JobService.class);
 
-  static final int POLL_BATCH = 20;
   static final Duration BACKOFF_BASE = Duration.ofSeconds(10);
   static final Duration BACKOFF_CAP = Duration.ofMinutes(10);
-  static final Duration STALE_AFTER = Duration.ofMinutes(5);
   private static final int MAX_ERROR_LENGTH = 2000;
 
   private final JobRepository repository;
   private final JobEnqueuer enqueuer;
   private final Map<String, JobHandler> handlers;
   private final JobMeters meters;
+  private final Duration lease;
+  private final String workerId;
 
+  @Autowired
   public JobService(
-      JobRepository repository, JobEnqueuer enqueuer, List<JobHandler> handlers, JobMeters meters) {
+      JobRepository repository,
+      JobEnqueuer enqueuer,
+      List<JobHandler> handlers,
+      JobMeters meters,
+      @Value("${qnop.jobs.lease:PT2M}") Duration lease) {
+    this(repository, enqueuer, handlers, meters, lease, WorkerIds.forThisInstance());
+  }
+
+  /** With a fixed worker name, for tests. */
+  JobService(
+      JobRepository repository,
+      JobEnqueuer enqueuer,
+      List<JobHandler> handlers,
+      JobMeters meters,
+      Duration lease,
+      String workerId) {
+    if (lease.compareTo(Duration.ofSeconds(10)) < 0) {
+      throw new IllegalArgumentException("qnop.jobs.lease must be at least 10 seconds: " + lease);
+    }
     this.repository = repository;
     this.enqueuer = enqueuer;
     this.meters = meters;
+    this.lease = lease;
+    this.workerId = workerId;
     this.handlers =
         handlers.stream()
             .collect(Collectors.toUnmodifiableMap(JobHandler::type, Function.identity()));
@@ -92,10 +122,29 @@ public class JobService {
     return enqueuer.enqueue(type, payload);
   }
 
-  /** Claims a batch of due jobs (flips them to {@code RUNNING}) and returns their ids. */
+  /** The name this instance's worker records as the owner of the jobs it claims. */
+  public String workerId() {
+    return workerId;
+  }
+
+  /** How long a claimed job stays this worker's without a heartbeat. */
+  public Duration lease() {
+    return lease;
+  }
+
+  /** Claims the next due job for this instance's worker, or empty when nothing is due. */
   @Transactional
-  public List<UUID> claimBatch() {
-    return repository.claimDuePending(Instant.now(), POLL_BATCH);
+  public Optional<UUID> claimNext() {
+    return repository.claimNext(workerId);
+  }
+
+  /**
+   * Extends the lease of a job this worker is running. Returns false when the lease is already lost
+   * (the job was reaped, perhaps claimed elsewhere); the caller can only log that, the handler
+   * keeps running and its completion is not written.
+   */
+  public boolean heartbeat(UUID id) {
+    return repository.heartbeat(id, workerId);
   }
 
   /**
@@ -108,7 +157,7 @@ public class JobService {
    */
   public void runOne(UUID id) {
     Job job = repository.findById(id).orElse(null);
-    if (job == null || job.getStatus() != JobStatus.RUNNING) {
+    if (job == null || !ownedByThisWorker(job)) {
       return;
     }
     JobHandler handler = handlers.get(job.getType());
@@ -122,8 +171,6 @@ public class JobService {
       long startedAt = System.nanoTime();
       try {
         handler.handle(job.getPayload());
-        job.markDone();
-        repository.save(job);
       } catch (RuntimeException e) {
         // The same test recordFailure applies next, so the outcome here says what
         // the queue is about to do with the job: try again, or give up.
@@ -135,6 +182,15 @@ public class JobService {
         throw e;
       }
       Duration elapsed = Duration.ofNanos(System.nanoTime() - startedAt);
+      if (!repository.completeIfOwned(id, workerId)) {
+        // The lease ran out while the handler ran; the job is queued again or already runs on
+        // another instance. Handlers are idempotent, so the re-run is safe — but say so: a
+        // handler that outlives the lease needs a longer one.
+        log.warn(
+            "Job finished after {} ms but its lease was lost; it will run again",
+            elapsed.toMillis());
+        return;
+      }
       meters.executed(job.getType(), JobMeters.Outcome.SUCCESS, elapsed);
       // One line per completed job, with the duration: the cheapest way to see a
       // handler that has quietly become slow.
@@ -149,8 +205,8 @@ public class JobService {
   @Transactional
   public void recordFailure(UUID id, Throwable cause) {
     Job job = repository.findById(id).orElse(null);
-    if (job == null || job.getStatus() != JobStatus.RUNNING) {
-      return;
+    if (job == null || !ownedByThisWorker(job)) {
+      return; // reaped meanwhile: the attempt belongs to whoever holds the job now
     }
     String error = errorText(cause);
     if (job.getAttempts() >= job.getMaxAttempts()) {
@@ -171,13 +227,12 @@ public class JobService {
   }
 
   /**
-   * Reclaims jobs stuck {@code RUNNING} past the stale threshold (a crashed worker) back to {@code
-   * PENDING}.
+   * Reclaims {@code RUNNING} jobs whose lease ran out (a worker that crashed or stopped
+   * heartbeating) back to {@code PENDING}.
    */
   @Transactional
   public int reapStale() {
-    Instant now = Instant.now();
-    int reclaimed = repository.reapStaleRunning(now.minus(STALE_AFTER), now);
+    int reclaimed = repository.reapExpiredLeases(lease.toSeconds());
     if (reclaimed > 0) {
       AfterCommit.run(() -> meters.reaped(reclaimed));
     }
@@ -193,10 +248,10 @@ public class JobService {
    */
   public record QueueStats(long pending, long running, long staleRunning, long failed) {}
 
-  /** The current queue-depth snapshot (issue #348), reusing the reaper's stale threshold. */
+  /** The current queue-depth snapshot (issue #348), reusing the reaper's lease. */
   @Transactional(readOnly = true)
   public QueueStats queueStats() {
-    Instant staleBefore = Instant.now().minus(STALE_AFTER);
+    Instant staleBefore = Instant.now().minus(lease);
     return new QueueStats(
         repository.countByStatus(JobStatus.PENDING),
         repository.countByStatus(JobStatus.RUNNING),
@@ -213,6 +268,10 @@ public class JobService {
     Instant now = Instant.now();
     Instant earliest = repository.findEarliestRunAfter(JobStatus.PENDING, now);
     return earliest == null ? Duration.ZERO : Duration.between(earliest, now);
+  }
+
+  private boolean ownedByThisWorker(Job job) {
+    return job.getStatus() == JobStatus.RUNNING && workerId.equals(job.getLockedBy());
   }
 
   /** Capped exponential backoff: {@code base * 2^(attempts-1)}, clamped to the cap. */

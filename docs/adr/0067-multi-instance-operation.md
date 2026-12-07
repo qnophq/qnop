@@ -61,6 +61,11 @@ The contract, rule by rule. Each rule names the change that put it in place.
    keeps the job queue and PostgreSQL for people and alerting; nothing reports the object store,
    whose outage shows only as failing requests.
 
+9. **Background work is shared by lease, not by a global lock** (#1048). Every instance runs a job
+   worker that claims one job at a time with `SKIP LOCKED`, records itself as the owner and keeps
+   a heartbeat lease while the job runs. Only an expired lease is reclaimed, and only the owner may
+   complete or fail the job (ADR-0033 amendment).
+
 Still to come under #891, among others: shared rate-limit buckets (#672), a safe concurrent first
 start, the job-queue lease and scheduler hygiene, durable side effects instead of in-memory
 executors, graceful shutdown, schema, job and API compatibility across a rolling update, and a CI

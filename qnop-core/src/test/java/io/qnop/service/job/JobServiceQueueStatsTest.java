@@ -31,6 +31,7 @@ import io.qnop.entity.JobStatus;
 import io.qnop.observability.metrics.JobMeters;
 import io.qnop.repository.JobRepository;
 import io.qnop.service.job.JobService.QueueStats;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -43,7 +44,11 @@ class JobServiceQueueStatsTest {
   private final JobRepository repository = mock(JobRepository.class);
   private final JobService service =
       new JobService(
-          repository, mock(JobEnqueuer.class), List.of(), new JobMeters(new SimpleMeterRegistry()));
+          repository,
+          mock(JobEnqueuer.class),
+          List.of(),
+          new JobMeters(new SimpleMeterRegistry()),
+          Duration.ofMinutes(2));
 
   @Test
   @DisplayName("assembles the per-state counts, measuring stale RUNNING against the threshold")
