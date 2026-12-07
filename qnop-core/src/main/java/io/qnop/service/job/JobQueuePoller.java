@@ -35,7 +35,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -92,17 +94,25 @@ public class JobQueuePoller {
   }
 
   /**
+   * Stops claiming as soon as the context starts to close — before the web server drains — so no
+   * new job starts during shutdown.
+   */
+  @EventListener(ContextClosedEvent.class)
+  public void stopClaiming() {
+    stopping = true;
+  }
+
+  /**
    * Stops claiming, lets a running job finish for a bounded time, and keeps its lease alive while
-   * it does. A job still running after that is left to its lease: the reaper hands it to another
-   * instance once the lease has run out.
+   * it does. A job still running after that is not interrupted and not failed: it is left to its
+   * lease, and the reaper hands it to another instance once the lease has run out.
    */
   @PreDestroy
   public synchronized void stop() {
     stopping = true;
     if (worker != null) {
-      worker.shutdown();
+      worker.shutdown(); // no interrupt: an interrupted handler would record a bogus failure
       awaitQuietly(worker, STOP_WAIT);
-      worker.shutdownNow();
       worker = null;
     }
     if (leases != null) {
@@ -138,9 +148,19 @@ public class JobQueuePoller {
       } catch (RuntimeException e) {
         // The queue's own retry/backoff decides what happens next; this is the
         // line that says a job attempt went wrong at all.
+        if (stopping) {
+          // Most likely the shutdown pulled the database away under the handler; that is not
+          // the job's fault. Its lease runs out and another instance runs it.
+          log.info(
+              "Job {} stopped with the instance; it is left to its lease: {}", id, e.toString());
+          return;
+        }
         log.warn("Job {} failed and will be retried or failed by the queue", id, e);
         try {
           jobService.recordFailure(id, e);
+        } catch (OptimisticLockingFailureException reaped) {
+          // The reaper took the job back between the failure and its bookkeeping (#1048).
+          log.info("Job {} failed after its lease was lost; the attempt is not recorded", id);
         } catch (RuntimeException recordError) {
           log.error("Could not record failure for job {}", id, recordError);
         }
@@ -153,7 +173,8 @@ public class JobQueuePoller {
   /** Extends the lease of the job this instance is running, if any. */
   void heartbeat() {
     UUID id = running.get();
-    if (id != null && !jobService.heartbeat(id)) {
+    // Re-check: the job may have finished between reading it and the update.
+    if (id != null && !jobService.heartbeat(id) && id.equals(running.get())) {
       log.warn("Lost the lease of running job {}; another instance may run it again", id);
     }
   }

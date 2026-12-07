@@ -210,7 +210,7 @@ class JobServiceMetersTest {
   }
 
   @Test
-  @DisplayName("a lease shorter than ten seconds is refused")
+  @DisplayName("a lease shorter than a minute is refused")
   void refusesATinyLease() {
     assertThatThrownBy(
             () ->
@@ -219,7 +219,7 @@ class JobServiceMetersTest {
                     mock(JobEnqueuer.class),
                     List.of(),
                     new JobMeters(registry),
-                    Duration.ofSeconds(5)))
+                    Duration.ofSeconds(30)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 

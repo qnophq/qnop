@@ -196,6 +196,31 @@ class JobQueueIT extends AbstractIntegrationTest {
   }
 
   @Test
+  @DisplayName("a job whose worker died on its last attempt is failed, not reaped forever")
+  void anExhaustedExpiredJobFails() {
+    UUID id = insertRunningJob(Instant.now().minus(10, ChronoUnit.MINUTES));
+    jdbc.update("UPDATE job SET attempts = max_attempts WHERE id = ?", id);
+
+    poller.reap();
+
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+    assertThat(job.getLastError()).contains("last attempt");
+  }
+
+  @Test
+  @DisplayName("the stale count is what the reaper would reclaim")
+  void staleCountMatchesTheReaper() {
+    insertRunningJob(Instant.now().minus(3, ChronoUnit.MINUTES)); // ownerless: not yet
+    UUID owned = jobService.enqueue(TYPE, "{}");
+    jobService.claimNext().orElseThrow();
+    jdbc.update("UPDATE job SET updated_at = now() - interval '3 minutes' WHERE id = ?", owned);
+
+    assertThat(jobService.queueStats().staleRunning()).isEqualTo(1);
+    assertThat(jobService.reapStale()).isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("a job a previous release claimed (no owner) keeps the old five-minute tolerance")
   void anOwnerlessJobKeepsTheLegacyThreshold() {
     UUID threeMinutes = insertRunningJob(Instant.now().minus(3, ChronoUnit.MINUTES));

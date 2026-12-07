@@ -72,6 +72,12 @@ public class JobService {
   static final Duration BACKOFF_CAP = Duration.ofMinutes(10);
   private static final int MAX_ERROR_LENGTH = 2000;
 
+  /**
+   * The shortest lease accepted. The heartbeat runs every quarter of it and may wait for a pooled
+   * connection (up to 30 s by default), so a shorter lease could expire while its worker is alive.
+   */
+  static final Duration MIN_LEASE = Duration.ofMinutes(1);
+
   private final JobRepository repository;
   private final JobEnqueuer enqueuer;
   private final Map<String, JobHandler> handlers;
@@ -97,8 +103,9 @@ public class JobService {
       JobMeters meters,
       Duration lease,
       String workerId) {
-    if (lease.compareTo(Duration.ofSeconds(10)) < 0) {
-      throw new IllegalArgumentException("qnop.jobs.lease must be at least 10 seconds: " + lease);
+    if (lease.compareTo(MIN_LEASE) < 0) {
+      throw new IllegalArgumentException(
+          "qnop.jobs.lease must be at least " + MIN_LEASE + ": " + lease);
     }
     this.repository = repository;
     this.enqueuer = enqueuer;
@@ -187,7 +194,8 @@ public class JobService {
         // another instance. Handlers are idempotent, so the re-run is safe — but say so: a
         // handler that outlives the lease needs a longer one.
         log.warn(
-            "Job finished after {} ms but its lease was lost; it will run again",
+            "Job finished after {} ms but its lease was lost; it was queued again or already runs"
+                + " elsewhere",
             elapsed.toMillis());
         return;
       }
@@ -251,11 +259,11 @@ public class JobService {
   /** The current queue-depth snapshot (issue #348), reusing the reaper's lease. */
   @Transactional(readOnly = true)
   public QueueStats queueStats() {
-    Instant staleBefore = Instant.now().minus(lease);
     return new QueueStats(
         repository.countByStatus(JobStatus.PENDING),
         repository.countByStatus(JobStatus.RUNNING),
-        repository.countByStatusAndUpdatedAtBefore(JobStatus.RUNNING, staleBefore),
+        // Exactly what the reaper would take back now, on the database clock.
+        repository.countExpiredLeases(lease.toSeconds()),
         repository.countByStatus(JobStatus.FAILED));
   }
 

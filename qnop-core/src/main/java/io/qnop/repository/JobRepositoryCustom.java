@@ -52,8 +52,12 @@ public interface JobRepositoryCustom {
 
   /**
    * Reclaims {@code RUNNING} jobs whose lease ran out — no claim or heartbeat for {@code
-   * leaseSeconds} — by resetting them to {@code PENDING}, due immediately, with no owner. Returns
-   * how many were reclaimed.
+   * leaseSeconds} — by resetting them to {@code PENDING}, due immediately, with no owner; a job
+   * that already used its last attempt (its worker died without recording the outcome) becomes
+   * {@code FAILED} instead of looping forever. Returns how many were reclaimed.
    */
   int reapExpiredLeases(long leaseSeconds);
+
+  /** How many {@code RUNNING} jobs {@link #reapExpiredLeases} would reclaim now. */
+  long countExpiredLeases(long leaseSeconds);
 }

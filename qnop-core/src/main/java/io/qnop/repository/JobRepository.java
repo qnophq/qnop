@@ -34,13 +34,6 @@ public interface JobRepository extends JpaRepository<Job, UUID>, JobRepositoryCu
   long countByStatus(JobStatus status);
 
   /**
-   * Jobs in {@code status} untouched since {@code updatedBefore} — used by the health indicator to
-   * count {@code RUNNING} jobs stranded past the stale threshold (a worker that died, or a wedged
-   * poller/reaper), issue #348.
-   */
-  long countByStatusAndUpdatedAtBefore(JobStatus status, Instant updatedBefore);
-
-  /**
    * When the longest-waiting job in {@code status} became due, considering only jobs already due at
    * {@code now}; null when there is none. A retry scheduled for later is not waiting yet, so it
    * does not count (issue #962).

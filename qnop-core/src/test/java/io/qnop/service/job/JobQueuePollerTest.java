@@ -23,6 +23,7 @@ package io.qnop.service.job;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -144,6 +145,25 @@ class JobQueuePollerTest {
     poller.heartbeat(); // after the job: nothing to extend
 
     verify(jobService, times(1)).heartbeat(id);
+  }
+
+  @Test
+  @DisplayName("a job that fails while the instance stops is left to its lease, not failed")
+  void aFailureDuringShutdownIsNotRecorded() {
+    UUID id = UUID.randomUUID();
+    when(jobService.claimNext()).thenReturn(Optional.of(id));
+    doAnswer(
+            inv -> {
+              poller.stopClaiming(); // the context starts to close while the handler runs
+              throw new IllegalStateException("EntityManagerFactory is closed");
+            })
+        .when(jobService)
+        .runOne(id);
+
+    poller.poll();
+
+    verify(jobService, never()).recordFailure(any(), any());
+    verify(jobService, times(1)).claimNext();
   }
 
   @Test

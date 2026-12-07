@@ -49,6 +49,14 @@ public class JobRepositoryImpl implements JobRepositoryCustom {
    */
   static final long LEGACY_STALE_SECONDS = 300;
 
+  /** A RUNNING job's lease has run out; ownerless ones get the previous release's threshold. */
+  private static final String EXPIRED =
+      """
+      updated_at < now() - make_interval(secs => CASE
+          WHEN locked_by IS NULL THEN GREATEST(:leaseSeconds, :legacySeconds)
+          ELSE :leaseSeconds END)
+      """;
+
   @PersistenceContext private EntityManager entityManager;
 
   @Override
@@ -117,15 +125,28 @@ public class JobRepositoryImpl implements JobRepositoryCustom {
     return entityManager
         .createNativeQuery(
             """
-            UPDATE job SET status = 'PENDING', locked_by = NULL, run_after = now(),
+            UPDATE job SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED'
+                                         ELSE 'PENDING' END,
+                           last_error = CASE WHEN attempts >= max_attempts
+                                             THEN 'Lease expired on the last attempt'
+                                             ELSE last_error END,
+                           locked_by = NULL, run_after = now(),
                            updated_at = now(), version = version + 1
-            WHERE status = 'RUNNING'
-              AND updated_at < now() - make_interval(secs => CASE
-                    WHEN locked_by IS NULL THEN GREATEST(:leaseSeconds, :legacySeconds)
-                    ELSE :leaseSeconds END)
-            """)
+            WHERE status = 'RUNNING' AND\s"""
+                + EXPIRED)
         .setParameter("legacySeconds", LEGACY_STALE_SECONDS)
         .setParameter("leaseSeconds", leaseSeconds)
         .executeUpdate();
+  }
+
+  @Override
+  public long countExpiredLeases(long leaseSeconds) {
+    Object count =
+        entityManager
+            .createNativeQuery("SELECT count(*) FROM job WHERE status = 'RUNNING' AND " + EXPIRED)
+            .setParameter("legacySeconds", LEGACY_STALE_SECONDS)
+            .setParameter("leaseSeconds", leaseSeconds)
+            .getSingleResult();
+    return ((Number) count).longValue();
   }
 }
