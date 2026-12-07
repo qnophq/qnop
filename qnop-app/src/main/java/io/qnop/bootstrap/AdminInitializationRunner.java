@@ -117,12 +117,19 @@ public class AdminInitializationRunner implements ApplicationRunner {
     String initialPassword = fixedPassword != null ? fixedPassword : generatePassword();
     boolean passwordChangeRequired = fixedPassword == null;
 
-    userService.createAdmin(
-        ADMIN_USERNAME,
-        "Administrator",
-        ADMIN_DEFAULT_EMAIL,
-        initialPassword,
-        passwordChangeRequired);
+    // Another instance starting at the same moment may have created it meanwhile (issue #1040);
+    // then this one has nothing to do — and no generated password to show.
+    if (userService
+        .createAdminIfAbsent(
+            ADMIN_USERNAME,
+            "Administrator",
+            ADMIN_DEFAULT_EMAIL,
+            initialPassword,
+            passwordChangeRequired)
+        .isEmpty()) {
+      log.info("Initial admin '{}' was created by another instance.", ADMIN_USERNAME);
+      return;
+    }
 
     log.info("Bootstrapped initial admin '{}' (first startup).", ADMIN_USERNAME);
     if (passwordChangeRequired) {

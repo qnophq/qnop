@@ -39,6 +39,14 @@ import org.springframework.data.repository.query.Param;
 
 /** Data access for {@link User}. */
 public interface UserRepository extends JpaRepository<User, UUID> {
+  /**
+   * Takes a transaction-scoped PostgreSQL advisory lock on {@code key}, released at commit or
+   * rollback. Serialises first-start seeding across instances that start at once (issue #1040).
+   */
+  @Query(
+      value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))) AS locked",
+      nativeQuery = true)
+  int lockForSeeding(@Param("key") String key);
 
   /** Finds an internal user by case-insensitive email (matches the partial-unique index). */
   Optional<User> findByEmailIgnoreCaseAndSource(String email, UserSource source);

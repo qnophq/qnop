@@ -22,9 +22,21 @@ package io.qnop.repository;
 
 import io.qnop.entity.SchedulerJob;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /**
  * Data access for the operator-controlled scheduler-job state (issue #524, ADR-0045). Keyed by the
  * natural {@code jobId} string; there is exactly one row per catalogued job, seeded at start-up.
  */
-public interface SchedulerJobRepository extends JpaRepository<SchedulerJob, String> {}
+public interface SchedulerJobRepository extends JpaRepository<SchedulerJob, String> {
+
+  /**
+   * Takes a transaction-scoped PostgreSQL advisory lock on {@code key}, released at commit or
+   * rollback. Serialises first-start seeding across instances that start at once (issue #1040).
+   */
+  @Query(
+      value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))) AS locked",
+      nativeQuery = true)
+  int lockForSeeding(@Param("key") String key);
+}
