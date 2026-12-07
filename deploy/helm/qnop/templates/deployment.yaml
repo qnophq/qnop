@@ -178,6 +178,8 @@ spec:
               value: {{ .Values.auth.secretsWriteFormat | quote }}
             - name: QNOP_AUTH_RATELIMIT_TRUSTEDPROXYCIDRS
               value: {{ .Values.auth.trustedProxyCidrs | quote }}
+            - name: QNOP_AUTH_RATELIMIT_STORE
+              value: {{ default (ternary "database" "memory" (or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled)) .Values.auth.rateLimitStore | quote }}
             {{- with .Values.admin.existingSecret }}
             - name: QNOP_ADMIN_PASSWORD
               valueFrom:

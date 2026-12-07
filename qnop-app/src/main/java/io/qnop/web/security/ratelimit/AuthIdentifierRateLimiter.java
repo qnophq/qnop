@@ -21,6 +21,7 @@
 package io.qnop.web.security.ratelimit;
 
 import io.qnop.observability.metrics.AuthMeters;
+import io.qnop.service.ratelimit.DatabaseRateLimitStore;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -33,6 +34,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -84,15 +86,21 @@ public class AuthIdentifierRateLimiter {
   private final HttpClientIpResolver clientIpResolver;
   private final LoginDeviceCookies deviceCookies;
 
-  /** Production wiring: a bucket store of its own, sized by {@code max-buckets}. */
+  /**
+   * Production wiring: buckets of its own — in memory sized by {@code max-buckets}, or the shared
+   * database table when {@code qnop.auth.rate-limit.store=database} (issue #672), so the
+   * per-account limits hold across instances too.
+   */
   @Autowired
   public AuthIdentifierRateLimiter(
       RateLimitProperties properties,
       HttpClientIpResolver clientIpResolver,
       LoginDeviceCookies deviceCookies,
-      AuthMeters meters) {
+      AuthMeters meters,
+      @Value("${qnop.auth.rate-limit.store:memory}") String storeName,
+      DatabaseRateLimitStore database) {
     this(
-        new BucketRateLimitService(properties, meters),
+        BucketRateLimitService.withOwnBuckets(storeName, properties, database, meters),
         properties,
         clientIpResolver,
         deviceCookies);
