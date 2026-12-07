@@ -48,7 +48,7 @@ The REST contract is OpenAPI-first (ADR-0021); the `qnop-ui` SPA consumes the ge
 
 ## Common commands
 
-Backend: `./gradlew build` is the full gate (compile + Spotless check + ArchUnit tests). Frontend commands: see `qnop-ui/CLAUDE.md`.
+Backend: `./gradlew build` is the full gate (compile + Spotless check + ArchUnit tests); run `./gradlew spotlessApply` before committing (formatting + SPDX headers). Frontend commands: see `qnop-ui/CLAUDE.md`.
 
 Local infra:
 
