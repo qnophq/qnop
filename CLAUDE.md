@@ -48,29 +48,7 @@ The REST contract is OpenAPI-first (ADR-0021); the `qnop-ui` SPA consumes the ge
 
 ## Common commands
 
-Backend (repo root):
-
-```bash
-./gradlew build              # compile + Spotless check + ArchUnit tests (the full gate)
-./gradlew spotlessApply      # auto-format & insert SPDX headers (run before committing)
-./gradlew test               # tests only
-./gradlew :qnop-app:test --tests "io.qnop.architecture.ArchitectureRulesTest"   # a single test
-./gradlew :qnop-core:build   # build one module
-```
-
-Frontend (`cd qnop-ui`):
-
-```bash
-pnpm install
-pnpm generate:api   # openapi-generator-cli — regenerate the typed API client (needs a JDK)
-pnpm dev            # generate:api + vite dev server
-pnpm build          # generate:api + tsc -b + vite build
-pnpm typecheck      # generate:api + tsc -b --noEmit
-pnpm test           # vitest (watch); pnpm test:run for a one-shot run
-pnpm lint           # eslint
-pnpm format         # prettier --write
-pnpm format:check
-```
+Backend: `./gradlew build` is the full gate (compile + Spotless check + ArchUnit tests). Frontend commands: see `qnop-ui/CLAUDE.md`.
 
 Local infra:
 
