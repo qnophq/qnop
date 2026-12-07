@@ -32,20 +32,43 @@ The contract, rule by rule. Each rule names the change that put it in place.
 
    Decisions that follow from **configuration** — whether an OIDC provider is enabled, whether
    self-registration is open — are a different case: they change rarely, by an administrator, and
-   are read on every request. They may be cached, but every instance must pick up a change within a
-   bounded, documented delay (#1029). Until #1029 lands, those caches refresh only on the instance
-   that wrote the change, which is one of the reasons several instances are not yet supported.
+   are read on every request. They may be cached, under rule 3.
 
-The other items of #891 add rules here when they land: the OIDC authorization request without
-server-side session (#1028), cluster-wide cache invalidation with a bounded delay (#1029), health
-probes that report only the instance's own state (#1027), shared rate-limit buckets (#672),
-schema and API compatibility across a rolling update, and the job-queue lease.
+2. **A login keeps no state on the instance that started it** (#1028). The OIDC authorization
+   request — `state`, nonce, PKCE verifier — travels in a sealed cookie
+   (`CookieOAuth2AuthorizationRequestRepository`, AES-256-GCM under a key derived from the JWT
+   secret, ADR-0022 amendment), and the provider's token lives for the callback request only. The
+   OIDC chain is `STATELESS` like the API chain, so the IdP's callback may land on any instance.
+
+3. **A cache of configuration converges on every instance within a bounded delay** (#1029). A
+   writer bumps the cache's row in `cache_version` in the transaction of the change; every instance
+   polls the versions (`QNOP_CLUSTER_INVALIDATION_POLL_INTERVAL`, default two seconds, on a thread of
+   its own) and reloads what moved, each cache on its own thread. The delay is the poll interval plus
+   the reload — about two seconds for the settings, plus discovery for OIDC providers — inside the
+   five seconds #891 asks for. This covers the application settings (and through them the mail
+   sender and the public base URL) and the OIDC client registrations (ADR-0025 amendment). A job
+   whose effect cannot be undone — the review purge, the archive and the notification sweep — reads
+   its setting from the database at run time instead, so not even that delay applies to it.
+
+4. **Probes report the instance, not the cluster** (#1027). Orchestrators and load balancers probe
+   `/actuator/health/liveness` and `/actuator/health/readiness`, which carry the availability
+   states only: not the job queue, whose state is the same for every instance, and not PostgreSQL
+   or the object store, which every instance shares. One stuck job or a database outage must not take
+   every instance out of rotation at once (ADR-0037 amendment). The aggregate `/actuator/health`
+   keeps them for people and alerting.
+
+Still to come under #891: shared rate-limit buckets (#672), a safe concurrent first start, the
+job-queue lease and scheduler hygiene, schema and API compatibility across a rolling update, and a
+CI run with several replicas. Each adds its rule here when it lands.
 
 ## Consequences
 
 - One extra indexed `exists` query per authenticated request for a token that is not revoked.
   The same request already loads the user row, so this adds a second cheap query, not the first.
 - A logout or an administrator's revocation takes effect on every instance on the next request.
+- An administrator's change to settings or OIDC providers reaches every instance within a few
+  seconds; a disabled provider stops working everywhere.
+- SSO logins no longer depend on which instance the IdP's callback reaches.
 - Running several instances stays unsupported (and gated in the Helm chart) until the remaining
   #891 items have landed and this ADR says so.
 
