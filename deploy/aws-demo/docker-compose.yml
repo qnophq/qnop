@@ -11,7 +11,7 @@ name: qnop-demo
 
 services:
   caddy:
-    image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     ports:
       - '80:80'
       - '443:443'
@@ -84,7 +84,7 @@ services:
     restart: unless-stopped
 
   minio:
-    image: cgr.dev/chainguard/minio:latest@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e
+    image: cgr.dev/chainguard/minio:latest@sha256:1d62b9f15204c202bb495aab15a1ab9e07b436cb14a9b31fc2934efe36166bfe
     user: '0:0' # keep volumes from the former root-run MinIO image writable
     command: server /data
     environment:
@@ -105,7 +105,7 @@ services:
   # cgr.dev/chainguard/minio-client. Root so it can write the ./golden bind mount.
   mc:
     user: '0:0'
-    image: cgr.dev/chainguard/minio:latest@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e
+    image: cgr.dev/chainguard/minio:latest@sha256:1d62b9f15204c202bb495aab15a1ab9e07b436cb14a9b31fc2934efe36166bfe
     profiles: ['tools']
     entrypoint: ['/bin/sh', '-c']
     environment:
