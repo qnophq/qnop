@@ -36,7 +36,7 @@ services:
   # also ships `mc`, so the healthcheck is unchanged). It runs as UID 65532;
   # `user: 0:0` keeps volumes written by the former root-run image usable.
   minio:
-    image: cgr.dev/chainguard/minio:latest@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e
+    image: cgr.dev/chainguard/minio:latest@sha256:1d62b9f15204c202bb495aab15a1ab9e07b436cb14a9b31fc2934efe36166bfe
     user: '0:0'
     command: server /data --console-address ":9001"
     environment:
@@ -115,7 +115,7 @@ services:
   # repo — the hosting arrangement minio/minio had until Docker Hub removed it without warning
   # (#825, #827). Same image: upstream publishes the identical digest to both registries.
   mailpit:
-    image: ghcr.io/axllent/mailpit:latest@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    image: ghcr.io/axllent/mailpit:latest@sha256:e8e223dffcee725fc0e54371980e4c640a8994bcc38426a381f71988ef0749ec
     profiles: ['mail']
     environment:
       # Allow unauthenticated/plaintext SMTP from the local app — dev only.
