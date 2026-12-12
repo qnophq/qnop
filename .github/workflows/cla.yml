@@ -35,6 +35,15 @@
 # branch — without it the first run fails with "Branch cla-signatures not
 # found". `CLA_TOKEN` below is OPTIONAL; `GITHUB_TOKEN` is enough for
 # same-repo signature storage.
+#
+# PREREQUISITE (ADR-0016 amendment, #1050): since 2026-12-02 GitHub blocks
+# `pull_request_target` on public repositories by default; without an
+# allowing policy every PR event ends in "startup_failure". The repository
+# Actions policy "Allow pull_request_target for the CLA workflow"
+# (Settings → Actions → Policies) allows `pull_request_target` and
+# `issue_comment` for THIS file only. It lives in the repository settings,
+# not in git; ADR-0016 shows how to recreate it. Renaming this file requires
+# updating the policy's workflow path.
 # ---------------------------------------------------------------------------
 name: CLA
 
