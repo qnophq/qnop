@@ -83,6 +83,14 @@ public class Job {
   @Column(name = "updated_at", nullable = false)
   private Instant updatedAt;
 
+  /**
+   * The worker instance holding this job's lease while it is {@code RUNNING} (issue #1048); set by
+   * the native claim and cleared when the job goes back to {@code PENDING}. Kept on {@code DONE}
+   * and {@code FAILED} to say which instance ran it last.
+   */
+  @Column(name = "locked_by", length = 128)
+  private String lockedBy;
+
   @Version
   @Column(name = "version", nullable = false)
   private long version;
@@ -108,6 +116,7 @@ public class Job {
   /** Re-queues the job for a later attempt after a transient failure. */
   public void scheduleRetry(Instant nextRunAfter, String error) {
     this.status = JobStatus.PENDING;
+    this.lockedBy = null;
     this.runAfter = nextRunAfter;
     this.lastError = error;
   }
@@ -116,6 +125,10 @@ public class Job {
   public void markFailed(String error) {
     this.status = JobStatus.FAILED;
     this.lastError = error;
+  }
+
+  public String getLockedBy() {
+    return lockedBy;
   }
 
   public UUID getId() {

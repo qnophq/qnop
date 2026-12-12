@@ -21,67 +21,165 @@
 package io.qnop.service.job;
 
 import io.qnop.observability.LogContext;
-import java.util.List;
+import jakarta.annotation.PreDestroy;
+import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
  * Drives the durable job queue (ADR-0033). A separate bean from {@link JobService} so its calls
  * into the service cross the transactional proxy (claim, run, and failure each get their own
- * transaction). {@code @SchedulerLock} (ShedLock, ADR-0029) makes each tick run at most once across
- * app instances. A failing job never aborts the batch.
+ * transaction). A failing job never stops the worker.
+ *
+ * <p><strong>One worker per instance (issue #1048).</strong> Every instance polls on a thread of
+ * its own, without a cluster-wide lock: instances share the queue through {@code FOR UPDATE SKIP
+ * LOCKED}, so adding one adds throughput. The worker claims one job at a time and runs it, up to
+ * {@link #MAX_JOBS_PER_TICK} per tick, so no job sits claimed but not started. While a job runs, a
+ * second thread extends its lease every quarter of the lease, so the reaper — still under ShedLock,
+ * since it is one statement for the whole cluster — reclaims only the jobs of a worker that
+ * stopped.
  */
 @Component
 public class JobQueuePoller {
 
   private static final Logger log = LoggerFactory.getLogger(JobQueuePoller.class);
 
-  private final JobService jobService;
+  /** How many jobs one tick runs at most before it waits for the next. */
+  static final int MAX_JOBS_PER_TICK = 20;
 
-  public JobQueuePoller(JobService jobService) {
+  private static final Duration STOP_WAIT = Duration.ofSeconds(30);
+
+  private final JobService jobService;
+  private final Duration pollInterval;
+  private final AtomicReference<UUID> running = new AtomicReference<>();
+  private volatile boolean stopping;
+  private ScheduledExecutorService worker;
+  private ScheduledExecutorService leases;
+
+  public JobQueuePoller(
+      JobService jobService, @Value("${qnop.jobs.poll-interval-ms:5000}") long pollIntervalMs) {
     this.jobService = jobService;
+    this.pollInterval = Duration.ofMillis(pollIntervalMs);
+  }
+
+  /** Starts this instance's worker and lease heartbeat once the application is up. */
+  @EventListener(ApplicationReadyEvent.class)
+  public synchronized void start() {
+    if (worker != null) {
+      return;
+    }
+    stopping = false;
+    long pollMillis = pollInterval.toMillis();
+    worker = Executors.newSingleThreadScheduledExecutor(daemon("qnop-job-worker"));
+    worker.scheduleWithFixedDelay(this::pollSafely, pollMillis, pollMillis, TimeUnit.MILLISECONDS);
+    long beatMillis = jobService.lease().toMillis() / 4;
+    leases = Executors.newSingleThreadScheduledExecutor(daemon("qnop-job-lease"));
+    leases.scheduleWithFixedDelay(
+        this::heartbeatSafely, beatMillis, beatMillis, TimeUnit.MILLISECONDS);
   }
 
   /**
-   * Claims due jobs and runs each; a handler failure is recorded (retry/backoff) without aborting
-   * the batch.
+   * Stops claiming as soon as the context starts to close — before the web server drains — so no
+   * new job starts during shutdown.
    */
-  @Scheduled(
-      fixedDelayString = "${qnop.jobs.poll-interval-ms:5000}",
-      initialDelayString = "${qnop.jobs.poll-interval-ms:5000}")
-  @SchedulerLock(name = "jobQueuePoller", lockAtMostFor = "PT2M")
-  public void poll() {
-    List<UUID> claimed = jobService.claimBatch();
-    if (claimed.isEmpty()) {
-      return; // the common tick: say nothing rather than a line every five seconds
+  @EventListener(ContextClosedEvent.class)
+  public void stopClaiming() {
+    stopping = true;
+  }
+
+  /**
+   * Stops claiming, lets a running job finish for a bounded time, and keeps its lease alive while
+   * it does. A job still running after that is not interrupted and not failed: it is left to its
+   * lease, and the reaper hands it to another instance once the lease has run out.
+   */
+  @PreDestroy
+  public synchronized void stop() {
+    stopping = true;
+    if (worker != null) {
+      worker.shutdown(); // no interrupt: an interrupted handler would record a bogus failure
+      awaitQuietly(worker, STOP_WAIT);
+      worker = null;
     }
-    log.debug("Claimed {} job(s) to run", claimed.size());
-    for (UUID id : claimed) {
-      // Async work has no request behind it, so without this the whole extraction
-      // and re-anchoring cascade would log unattributed (issue #659). The scope
-      // closes before the next job, so one job's id can never label another's.
-      try (LogContext.Scope ignored = LogContext.scope(LogContext.JOB_ID, id)) {
-        try {
-          jobService.runOne(id);
-        } catch (RuntimeException e) {
-          // The queue's own retry/backoff decides what happens next; this is the
-          // line that says a job attempt went wrong at all.
-          log.warn("Job {} failed and will be retried or failed by the queue", id, e);
-          try {
-            jobService.recordFailure(id, e);
-          } catch (RuntimeException recordError) {
-            log.error("Could not record failure for job {}", id, recordError);
-          }
-        }
-      }
+    if (leases != null) {
+      leases.shutdownNow();
+      awaitQuietly(leases, Duration.ofSeconds(5));
+      leases = null;
     }
   }
 
-  /** Reclaims jobs stranded RUNNING by a crash. */
+  /**
+   * Claims due jobs one at a time and runs each, until nothing is due, the tick's limit is reached
+   * or the instance is stopping. A handler failure is recorded (retry/backoff) and the next job
+   * runs.
+   */
+  public void poll() {
+    for (int ran = 0; ran < MAX_JOBS_PER_TICK && !stopping; ran++) {
+      Optional<UUID> claimed = jobService.claimNext();
+      if (claimed.isEmpty()) {
+        return; // the common tick: say nothing rather than a line every five seconds
+      }
+      run(claimed.get());
+    }
+  }
+
+  private void run(UUID id) {
+    // Async work has no request behind it, so without this the whole extraction
+    // and re-anchoring cascade would log unattributed (issue #659). The scope
+    // closes before the next job, so one job's id can never label another's.
+    running.set(id);
+    try (LogContext.Scope ignored = LogContext.scope(LogContext.JOB_ID, id)) {
+      try {
+        jobService.runOne(id);
+      } catch (RuntimeException e) {
+        // The queue's own retry/backoff decides what happens next; this is the
+        // line that says a job attempt went wrong at all.
+        if (stopping) {
+          // Most likely the shutdown pulled the database away under the handler; that is not
+          // the job's fault. Its lease runs out and another instance runs it.
+          log.info(
+              "Job {} stopped with the instance; it is left to its lease: {}", id, e.toString());
+          return;
+        }
+        log.warn("Job {} failed and will be retried or failed by the queue", id, e);
+        try {
+          jobService.recordFailure(id, e);
+        } catch (OptimisticLockingFailureException reaped) {
+          // The reaper took the job back between the failure and its bookkeeping (#1048).
+          log.info("Job {} failed after its lease was lost; the attempt is not recorded", id);
+        } catch (RuntimeException recordError) {
+          log.error("Could not record failure for job {}", id, recordError);
+        }
+      }
+    } finally {
+      running.set(null);
+    }
+  }
+
+  /** Extends the lease of the job this instance is running, if any. */
+  void heartbeat() {
+    UUID id = running.get();
+    // Re-check: the job may have finished between reading it and the update.
+    if (id != null && !jobService.heartbeat(id) && id.equals(running.get())) {
+      log.warn("Lost the lease of running job {}; another instance may run it again", id);
+    }
+  }
+
+  /** Reclaims jobs whose worker stopped extending their lease. */
   @Scheduled(
       fixedDelayString = "${qnop.jobs.reaper-interval-ms:60000}",
       initialDelayString = "${qnop.jobs.reaper-interval-ms:60000}")
@@ -89,7 +187,40 @@ public class JobQueuePoller {
   public void reap() {
     int reclaimed = jobService.reapStale();
     if (reclaimed > 0) {
-      log.warn("Reaped {} stale RUNNING job(s) back to PENDING", reclaimed);
+      log.warn("Reaped {} RUNNING job(s) with an expired lease back to PENDING", reclaimed);
+    }
+  }
+
+  private void pollSafely() {
+    try {
+      poll();
+    } catch (Throwable e) {
+      // Throwable: anything escaping here would end the scheduled polling for good.
+      log.warn("Job queue poll failed; trying again in {}: {}", pollInterval, e.toString());
+    }
+  }
+
+  private void heartbeatSafely() {
+    try {
+      heartbeat();
+    } catch (Throwable e) {
+      log.warn("Could not extend the lease of the running job: {}", e.toString());
+    }
+  }
+
+  private static ThreadFactory daemon(String name) {
+    return runnable -> {
+      Thread thread = new Thread(runnable, name);
+      thread.setDaemon(true);
+      return thread;
+    };
+  }
+
+  private static void awaitQuietly(ScheduledExecutorService executor, Duration wait) {
+    try {
+      executor.awaitTermination(wait.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
   }
 }

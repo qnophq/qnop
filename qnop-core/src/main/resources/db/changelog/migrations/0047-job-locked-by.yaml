@@ -1,0 +1,25 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Job lease owner (issue #1048, ADR-0033 amendment). Every instance now runs its own
+# job worker; `locked_by` names the instance that claimed a RUNNING job, so a worker
+# whose lease was reaped cannot complete or fail a job another instance now runs.
+# Additive and nullable: a previous release neither reads nor writes it, so both can
+# run against this schema during a rolling update. A NEW changeset — shipped
+# changesets are immutable.
+databaseChangeLog:
+  - changeSet:
+      id: 0047-job-locked-by
+      author: qnop
+      comment: job.locked_by — the instance holding a RUNNING job's lease (issue #1048).
+      changes:
+        - addColumn:
+            tableName: job
+            columns:
+              - column:
+                  name: locked_by
+                  type: VARCHAR(128)
+      rollback:
+        - dropColumn:
+            tableName: job
+            columnName: locked_by

@@ -20,23 +20,44 @@
  */
 package io.qnop.repository;
 
-import java.time.Instant;
-import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
-/** Native-SQL job-queue operations that Spring Data derivation can't express (ADR-0033). */
+/**
+ * Native-SQL job-queue operations that Spring Data derivation can't express (ADR-0033). All of them
+ * compare against the database clock ({@code now()}), never an instance's JVM clock (issue #1048).
+ */
 public interface JobRepositoryCustom {
 
   /**
-   * Atomically claims up to {@code limit} due {@code PENDING} jobs: locks them with {@code FOR
-   * UPDATE SKIP LOCKED} (so parallel pollers never grab the same row), flips them to {@code
-   * RUNNING} and bumps {@code attempts}, and returns their ids. Must run inside a transaction.
+   * Claims the next due {@code PENDING} job for {@code workerId}: locks it with {@code FOR UPDATE
+   * SKIP LOCKED} (so concurrent workers never grab the same row), flips it to {@code RUNNING},
+   * bumps {@code attempts} and the row version, records the owner and starts its lease. Returns its
+   * id, or empty when nothing is due. Must run inside a transaction.
    */
-  List<UUID> claimDuePending(Instant now, int limit);
+  Optional<UUID> claimNext(String workerId);
 
   /**
-   * Reclaims jobs left {@code RUNNING} by a crash — those not touched since {@code staleBefore} —
-   * by resetting them to {@code PENDING}, due immediately. Returns how many were reclaimed.
+   * Extends the lease of a job {@code workerId} is running by refreshing {@code updated_at}.
+   * Returns false when the job is no longer this worker's — it was reaped, and maybe claimed by
+   * another instance.
    */
-  int reapStaleRunning(Instant staleBefore, Instant now);
+  boolean heartbeat(UUID id, String workerId);
+
+  /**
+   * Marks a job {@code DONE} if {@code workerId} still holds it. Returns false, writing nothing,
+   * when the lease was lost.
+   */
+  boolean completeIfOwned(UUID id, String workerId);
+
+  /**
+   * Reclaims {@code RUNNING} jobs whose lease ran out — no claim or heartbeat for {@code
+   * leaseSeconds} — by resetting them to {@code PENDING}, due immediately, with no owner; a job
+   * that already used its last attempt (its worker died without recording the outcome) becomes
+   * {@code FAILED} instead of looping forever. Returns how many were reclaimed.
+   */
+  int reapExpiredLeases(long leaseSeconds);
+
+  /** How many {@code RUNNING} jobs {@link #reapExpiredLeases} would reclaim now. */
+  long countExpiredLeases(long leaseSeconds);
 }
