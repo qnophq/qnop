@@ -344,7 +344,7 @@ minio:
   existingSecret: ""
   image:
     repository: cgr.dev/chainguard/minio
-    tag: "latest@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec"
+    tag: "latest@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a"
     pullPolicy: IfNotPresent
   persistence:
     size: 20Gi
