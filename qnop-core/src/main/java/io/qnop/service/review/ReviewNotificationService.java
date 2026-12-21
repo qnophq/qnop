@@ -75,8 +75,9 @@ import org.springframework.transaction.annotation.Transactional;
  * issue #853): decision words, workflow state names and actor fallbacks come from {@link
  * MailMessages}, and the intent carries that language so the template is rendered in it too.
  *
- * <p>Runs on the notification executor after the triggering transaction committed — a failure here
- * is logged and never disturbs the review itself.
+ * <p>Runs in a job after the triggering transaction committed (issue #1058) — a failure here never
+ * disturbs the review itself; one channel failing is logged per delivery, anything else is retried
+ * by the job queue.
  */
 @Service
 public class ReviewNotificationService {

@@ -1,0 +1,23 @@
+# Copyright (c) 2026-present devtank42 GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Finished-job retention (issue #1058, ADR-0033 amendment). Notifications now run as
+# jobs, so DONE rows accumulate with every comment; the reaper deletes those older
+# than `qnop.jobs.retention`. This partial index keeps that lookup off a full scan.
+# Additive: a previous release ignores it. A NEW changeset — shipped changesets are
+# immutable.
+databaseChangeLog:
+  - changeSet:
+      id: 0048-job-done-index
+      author: qnop
+      comment: Partial index over finished jobs for the retention purge (issue #1058).
+      # CONCURRENTLY: the job table has never been purged, and a plain CREATE INDEX would
+      # block job writes (every notification) while it builds. It cannot run inside a
+      # transaction.
+      runInTransaction: false
+      changes:
+        - sql:
+            sql: CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_job_done_updated_at ON job (updated_at) WHERE status = 'DONE'
+      rollback:
+        - sql:
+            sql: DROP INDEX CONCURRENTLY IF EXISTS ix_job_done_updated_at

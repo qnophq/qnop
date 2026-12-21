@@ -22,6 +22,7 @@ package io.qnop.repository;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -60,17 +61,21 @@ public class JobRepositoryImpl implements JobRepositoryCustom {
   @PersistenceContext private EntityManager entityManager;
 
   @Override
-  public Optional<UUID> claimNext(String workerId) {
+  public Optional<UUID> claimNext(String workerId, Collection<String> types) {
+    if (types.isEmpty()) {
+      return Optional.empty();
+    }
     List<?> raw =
         entityManager
             .createNativeQuery(
                 """
                 SELECT id FROM job
-                WHERE status = 'PENDING' AND run_after <= now()
+                WHERE status = 'PENDING' AND run_after <= now() AND type IN (:types)
                 ORDER BY run_after, created_at
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
                 """)
+            .setParameter("types", types)
             .getResultList();
     if (raw.isEmpty()) {
       return Optional.empty();
@@ -87,6 +92,30 @@ public class JobRepositoryImpl implements JobRepositoryCustom {
         .setParameter("id", id)
         .executeUpdate();
     return Optional.of(id);
+  }
+
+  @Override
+  @Transactional // its own short transaction, committed before the handler runs (#314)
+  public boolean claim(UUID id, String workerId, Collection<String> types) {
+    if (types.isEmpty()) {
+      return false;
+    }
+    // A poller holding the row lock makes this wait for its commit; the re-checked status then
+    // no longer matches, so the job is never claimed twice. No run_after check: the job was just
+    // enqueued to run now, and run_after comes from the instance's clock, which may be ahead of
+    // the database's.
+    return entityManager
+            .createNativeQuery(
+                """
+                UPDATE job SET status = 'RUNNING', attempts = attempts + 1, locked_by = :workerId,
+                               updated_at = now(), version = version + 1
+                WHERE id = :id AND status = 'PENDING' AND type IN (:types)
+                """)
+            .setParameter("id", id)
+            .setParameter("workerId", workerId)
+            .setParameter("types", types)
+            .executeUpdate()
+        == 1;
   }
 
   @Override
@@ -148,5 +177,20 @@ public class JobRepositoryImpl implements JobRepositoryCustom {
             .setParameter("leaseSeconds", leaseSeconds)
             .getSingleResult();
     return ((Number) count).longValue();
+  }
+
+  @Override
+  public int purgeDone(long retentionSeconds, int limit) {
+    return entityManager
+        .createNativeQuery(
+            """
+            DELETE FROM job WHERE id IN (
+                SELECT id FROM job
+                WHERE status = 'DONE' AND updated_at < now() - make_interval(secs => :retention)
+                LIMIT :limit)
+            """)
+        .setParameter("retention", retentionSeconds)
+        .setParameter("limit", limit)
+        .executeUpdate();
   }
 }

@@ -97,8 +97,8 @@ class NotificationInboxIT extends SeededIntegrationTest {
   }
 
   /**
-   * The fan-out is asynchronous (AFTER_COMMIT + {@code @Async}), so the row appears shortly after
-   * the request returns — poll for it rather than sleeping a fixed time.
+   * The fan-out runs as a job after commit (issue #1058); tests wait for it inline, and polling
+   * keeps this helper correct should that ever be asynchronous again.
    */
   private List<Notification> awaitInbox(UUID recipientId, int expected) {
     long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();

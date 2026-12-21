@@ -75,10 +75,11 @@ public abstract class AbstractIntegrationTest {
     registry.add("qnop.auth.jwt-secret", () -> "integration-test-jwt-secret-0123456789");
     registry.add("qnop.auth.encryption-key", () -> "integration-test-encryption-key-0123456789");
     registry.add("qnop.auth.encryption-salt", () -> "0123456789abcdef0123456789abcdef");
-    // Review notifications dispatch synchronously in tests (issue #316): deterministic
+    // Account mails send, and the jobs a request queues to run after its commit (notifications,
+    // published events — issue #1058) finish, before the request returns: deterministic
     // verification, and no async DB reader racing the per-test TRUNCATE cleanup.
     registry.add("qnop.notifications.sync-dispatch", () -> "true");
-    registry.add("qnop.events.sync-dispatch", () -> "true");
+    registry.add("qnop.jobs.sync-dispatch", () -> "true");
     registry.add("qnop.cors.allowed-origins", () -> "http://localhost:5173");
     // Tests call a cron job twice in a row; the production minimum hold (issue #1046) would turn
     // the second call into a silent no-op.

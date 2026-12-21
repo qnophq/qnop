@@ -26,7 +26,9 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.qnop.entity.Document;
 import io.qnop.observability.metrics.ReviewEventMeters;
 import io.qnop.repository.DocumentRepository;
+import io.qnop.service.job.JobEnqueuer;
 import io.qnop.service.review.ReviewEvent;
+import io.qnop.service.review.ReviewEventCodec;
 import io.qnop.spi.event.PublishedEvent;
 import io.qnop.spi.event.PublishedEventListener;
 import io.qnop.spi.event.PublishedEventTypes;
@@ -38,6 +40,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 /**
@@ -47,6 +50,7 @@ import org.mockito.Mockito;
 class PublishedEventDispatcherTest {
 
   private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+  private final JobEnqueuer jobs = Mockito.mock(JobEnqueuer.class);
   private final ReviewEventMeters meters = new ReviewEventMeters(registry);
 
   private final UUID doc = UUID.randomUUID();
@@ -112,10 +116,9 @@ class PublishedEventDispatcherTest {
         event -> {
           throw new IllegalStateException("extension breakage");
         };
-    PublishedEventDispatcher dispatcher =
-        new PublishedEventDispatcher(List.of(broken, healthy), documents(false), meters);
+    PublishedEventDispatcher dispatcher = dispatcher(List.of(broken, healthy), documents(false));
 
-    dispatcher.on(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
+    deliver(dispatcher, new ReviewEvent.AnnotationCreated(doc, actor, annotation));
 
     assertThat(healthy.heard).hasSize(1);
     assertThat(healthy.heard.getFirst().type()).isEqualTo(PublishedEventTypes.ANNOTATION_CREATED);
@@ -125,10 +128,9 @@ class PublishedEventDispatcherTest {
   void deliversToEveryListenerInRegistrationOrder() {
     Recorder first = new Recorder();
     Recorder second = new Recorder();
-    PublishedEventDispatcher dispatcher =
-        new PublishedEventDispatcher(List.of(first, second), documents(false), meters);
+    PublishedEventDispatcher dispatcher = dispatcher(List.of(first, second), documents(false));
 
-    dispatcher.on(new ReviewEvent.CommentAdded(doc, actor, annotation, UUID.randomUUID()));
+    deliver(dispatcher, new ReviewEvent.CommentAdded(doc, actor, annotation, UUID.randomUUID()));
 
     assertThat(first.heard).hasSize(1);
     assertThat(second.heard).hasSize(1);
@@ -136,20 +138,45 @@ class PublishedEventDispatcherTest {
 
   @Test
   void withoutListenersNothingIsMapped() {
-    // The Community default: dispatcher present, nobody listening, zero work.
+    // The Community default: dispatcher present, nobody listening, zero work — not even a job row.
     DocumentRepository repository = Mockito.mock(DocumentRepository.class);
-    new PublishedEventDispatcher(List.of(), repository, meters)
+    dispatcher(List.of(), repository).on(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
+    Mockito.verifyNoInteractions(repository, jobs);
+  }
+
+  @Test
+  @DisplayName(
+      "with a listener, the event is stored as a job in the committing transaction (#1058)")
+  void withListenersTheEventIsQueued() {
+    dispatcher(List.of(new Recorder()), documents(false))
         .on(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
-    Mockito.verifyNoInteractions(repository);
+
+    ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+    Mockito.verify(jobs)
+        .enqueueAndRunAfterCommit(Mockito.eq(PublishedEventDispatcher.TYPE), payload.capture());
+    assertThat(ReviewEventCodec.decode(payload.getValue()).event())
+        .isEqualTo(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
+  }
+
+  @Test
+  @DisplayName("a delivered event carries the time it was stored, not the time it was delivered")
+  void deliveryKeepsTheStoredTime() {
+    Recorder recorder = new Recorder();
+
+    deliver(
+        dispatcher(List.of(recorder), documents(false)),
+        new ReviewEvent.AnnotationCreated(doc, actor, annotation));
+
+    assertThat(recorder.heard.getFirst().occurredAt()).isEqualTo(at);
   }
 
   @Test
   @DisplayName("an event is counted when it commits, whether or not it is ever dispatched (#962)")
   void countsOnCommitNotOnDispatch() {
     PublishedEventDispatcher dispatcher =
-        new PublishedEventDispatcher(List.of(), Mockito.mock(DocumentRepository.class), meters);
+        dispatcher(List.of(), Mockito.mock(DocumentRepository.class));
 
-    // The committing thread counts; a dispatch the executor dropped never calls on().
+    // The committing thread counts; the delivery job, if any, runs later or elsewhere.
     dispatcher.count(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
 
     assertThat(counted(ReviewEventMeters.EVENTS, "annotation_created")).isEqualTo(1.0);
@@ -158,8 +185,9 @@ class PublishedEventDispatcherTest {
   @Test
   @DisplayName("dispatching does not count the event a second time")
   void dispatchDoesNotCountAgain() {
-    new PublishedEventDispatcher(List.of(new Recorder()), documents(false), meters)
-        .on(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
+    deliver(
+        dispatcher(List.of(new Recorder()), documents(false)),
+        new ReviewEvent.AnnotationCreated(doc, actor, annotation));
 
     assertThat(counted(ReviewEventMeters.EVENTS, "annotation_created")).isZero();
   }
@@ -171,8 +199,9 @@ class PublishedEventDispatcherTest {
         event -> {
           throw new IllegalStateException("listener down");
         };
-    new PublishedEventDispatcher(List.of(broken, new Recorder()), documents(false), meters)
-        .on(new ReviewEvent.CommentAdded(doc, actor, annotation, UUID.randomUUID()));
+    deliver(
+        dispatcher(List.of(broken, new Recorder()), documents(false)),
+        new ReviewEvent.CommentAdded(doc, actor, annotation, UUID.randomUUID()));
 
     assertThat(counted(ReviewEventMeters.LISTENER_FAILURES, "comment_added")).isEqualTo(1.0);
   }
@@ -192,14 +221,16 @@ class PublishedEventDispatcherTest {
   @Test
   void anonymousReviewsNeverPublishTheActor() {
     Recorder recorder = new Recorder();
-    new PublishedEventDispatcher(List.of(recorder), documents(true), meters)
-        .on(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
+    deliver(
+        dispatcher(List.of(recorder), documents(true)),
+        new ReviewEvent.AnnotationCreated(doc, actor, annotation));
     assertThat(recorder.heard.getFirst().actorId()).isNull();
 
     // The deletion event carries the flag itself — nothing is left to load.
     Recorder deleted = new Recorder();
-    new PublishedEventDispatcher(List.of(deleted), documents(false), meters)
-        .on(new ReviewEvent.ReviewDeleted(doc, actor, UUID.randomUUID(), "t", true));
+    deliver(
+        dispatcher(List.of(deleted), documents(false)),
+        new ReviewEvent.ReviewDeleted(doc, actor, UUID.randomUUID(), "t", true));
     assertThat(deleted.heard.getFirst().actorId()).isNull();
   }
 
@@ -208,8 +239,9 @@ class PublishedEventDispatcherTest {
     // The roster is the one list an anonymous review refuses to reveal (ADR-0038 #422):
     // participant.added must not hand it to an out-of-process consumer, principal by principal.
     Recorder recorder = new Recorder();
-    new PublishedEventDispatcher(List.of(recorder), documents(true), meters)
-        .on(new ReviewEvent.ParticipantAdded(doc, actor, UUID.randomUUID(), null));
+    deliver(
+        dispatcher(List.of(recorder), documents(true)),
+        new ReviewEvent.ParticipantAdded(doc, actor, UUID.randomUUID(), null));
     PublishedEvent heard = recorder.heard.getFirst();
     assertThat(heard.actorId()).isNull();
     assertThat(heard.attributes()).isEmpty();
@@ -220,9 +252,20 @@ class PublishedEventDispatcherTest {
     Recorder recorder = new Recorder();
     DocumentRepository repository = Mockito.mock(DocumentRepository.class);
     Mockito.when(repository.findById(doc)).thenReturn(Optional.empty());
-    new PublishedEventDispatcher(List.of(recorder), repository, meters)
-        .on(new ReviewEvent.AnnotationCreated(doc, actor, annotation));
+    deliver(
+        dispatcher(List.of(recorder), repository),
+        new ReviewEvent.AnnotationCreated(doc, actor, annotation));
     assertThat(recorder.heard.getFirst().actorId()).isNull();
+  }
+
+  private PublishedEventDispatcher dispatcher(
+      List<PublishedEventListener> listeners, DocumentRepository repository) {
+    return new PublishedEventDispatcher(listeners, repository, meters, jobs);
+  }
+
+  /** Runs the delivery job for {@code event} the way the queue would, from its stored payload. */
+  private void deliver(PublishedEventDispatcher dispatcher, ReviewEvent event) {
+    dispatcher.handle(ReviewEventCodec.encode(event, at));
   }
 
   private DocumentRepository documents(boolean anonymous) {

@@ -89,9 +89,14 @@ The contract, rule by rule. Each rule names the change that put it in place.
    a heartbeat lease while the job runs. Only an expired lease is reclaimed, and only the owner may
    complete or fail the job (ADR-0033 amendment).
 
-Still to come under #891, among others: durable side effects instead of in-memory executors,
-graceful shutdown, schema, job and API compatibility across a rolling update, and a CI run with
-several replicas. Each adds its rule here when it lands.
+10. **A side effect of a committed action is stored with it, never only in memory** (#1058).
+    Notifications and published events are written as jobs in the action's transaction and run
+    right after the commit, by any instance if the writing one stops first. A worker claims only
+    the job types it has a handler for, so an instance of the previous release leaves new types
+    alone (ADR-0033 amendment).
+
+Still to come under #891, among others: graceful shutdown, schema and API compatibility across a
+rolling update, and a CI run with several replicas. Each adds its rule here when it lands.
 
 ## Consequences
 

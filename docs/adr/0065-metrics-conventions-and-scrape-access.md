@@ -69,9 +69,11 @@ they are given in a measuring decorator. The bean itself is not replaced, becaus
 be more to Spring than a `StorageProvider` (a lifecycle, a listener, a health indicator), and a
 wrapper in its place would hide that.
 
-Review events are counted on the thread that committed them, not on the executor that hands them
-to listeners: that executor drops when a listener is slow, and it counts what it drops
-(`qnop.review.events.dropped`).
+Review events are counted on the thread that committed them, not in the job that hands them to
+listeners: what happened in reviews is worth counting where nothing listens. (Until #1058 that job
+was an in-memory executor that dropped events when full and counted them as
+`qnop.review.events.dropped`; delivery now runs through the durable job queue and that meter is
+gone.)
 
 What is deliberately not measured: the HTTP calls of the OIDC login flow. They run through the
 SSRF-guarded transport (issue #904), inside Spring Security's own clients; timing them

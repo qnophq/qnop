@@ -24,6 +24,7 @@ import io.qnop.entity.Job;
 import io.qnop.repository.JobRepository;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,9 +43,11 @@ public class JobEnqueuer {
   static final int DEFAULT_MAX_ATTEMPTS = 5;
 
   private final JobRepository repository;
+  private final ApplicationEventPublisher events;
 
-  public JobEnqueuer(JobRepository repository) {
+  public JobEnqueuer(JobRepository repository, ApplicationEventPublisher events) {
     this.repository = repository;
+    this.events = events;
   }
 
   /**
@@ -55,5 +58,18 @@ public class JobEnqueuer {
   public UUID enqueue(String type, String payload) {
     Job job = new Job(type, payload, DEFAULT_MAX_ATTEMPTS, Instant.now());
     return repository.save(job).getId();
+  }
+
+  /**
+   * Enqueues a job like {@link #enqueue} and asks for it to run right after the caller's
+   * transaction commits, on this instance (issue #1058) — for side effects a user waits for, such
+   * as a notification mail, where the poller's interval would show. The job is durable either way:
+   * if this instance stops before it runs, any instance's poller picks it up.
+   */
+  @Transactional
+  public UUID enqueueAndRunAfterCommit(String type, String payload) {
+    UUID id = enqueue(type, payload);
+    events.publishEvent(new JobEnqueued(id));
+    return id;
   }
 }

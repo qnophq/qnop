@@ -128,7 +128,6 @@ final class PublishedMeters {
       events.committed(type);
       events.listenerFailed(type);
     }
-    events.dropped();
 
     TrackingMeters tracking = new TrackingMeters(registry);
     for (TrackingProvider provider : TrackingProvider.values()) {

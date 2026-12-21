@@ -127,12 +127,10 @@ public class ReviewDeletionService {
     }
     int objects = deleteUnreferencedObjects(deleted.storageKeys());
     audit(documentId, deleted.title(), actorId, objects);
-    // Inside a transaction, and that is not decoration: the notification listener
-    // is @TransactionalEventListener(AFTER_COMMIT), and an event published outside
-    // a transaction is dropped without a word. The aggregate delete has already
-    // committed by now, so this one exists purely to give the event a commit to
-    // ride on. It carries what the review was, because nothing can be looked up
-    // any more (issue #421).
+    // In a transaction of its own: the aggregate delete has already committed, and
+    // the listeners store the event as a job in the publishing transaction (issue
+    // #1058), so this one gives the event a commit to ride on. It carries what the
+    // review was, because nothing can be looked up any more (issue #421).
     tx.executeWithoutResult(
         status ->
             events.publishEvent(

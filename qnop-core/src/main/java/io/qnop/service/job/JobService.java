@@ -139,10 +139,21 @@ public class JobService {
     return lease;
   }
 
-  /** Claims the next due job for this instance's worker, or empty when nothing is due. */
+  /**
+   * Claims the next due job for this instance's worker, or empty when nothing is due. Only job
+   * types this instance has a handler for are claimed (issue #1058).
+   */
   @Transactional
   public Optional<UUID> claimNext() {
-    return repository.claimNext(workerId);
+    return repository.claimNext(workerId, handlers.keySet());
+  }
+
+  /**
+   * Claims one specific job if it is still pending, for the run-after-commit path (issue #1058).
+   * False when another worker already has it, or when this instance has no handler for it.
+   */
+  public boolean claim(UUID id) {
+    return repository.claim(id, workerId, handlers.keySet());
   }
 
   /**
@@ -245,6 +256,18 @@ public class JobService {
       AfterCommit.run(() -> meters.reaped(reclaimed));
     }
     return reclaimed;
+  }
+
+  /** How many finished jobs one purge deletes at most; the next reaper tick takes the rest. */
+  static final int PURGE_BATCH = 1000;
+
+  /**
+   * Deletes {@code DONE} jobs older than {@code retention} (issue #1058), one bounded batch per
+   * call. Returns how many were deleted.
+   */
+  @Transactional
+  public int purgeDone(Duration retention) {
+    return repository.purgeDone(retention.toSeconds(), PURGE_BATCH);
   }
 
   /**

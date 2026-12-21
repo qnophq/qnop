@@ -21,38 +21,45 @@
 package io.qnop.service.notification;
 
 import io.qnop.service.TeamInvitationCreated;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Async;
+import io.qnop.service.job.JobEnqueuer;
+import io.qnop.service.job.JobHandler;
+import io.qnop.service.job.JobPayloadCodec;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.event.TransactionPhase;
-import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * Bridges committed team invitations to {@link TeamInvitationNotifier} (issue #948), the same way
- * review events reach their notifications: {@code AFTER_COMMIT} so a rolled-back invitation tells
- * nobody, {@code @Async} on the notification executor so SMTP latency never sits in the request.
- * Failures are logged and swallowed — the invitation itself already exists and is on "My Teams".
+ * Turns committed team invitations into notifications (issue #948) through the durable job queue
+ * (issue #1058), the same way review events reach theirs: the invitation is stored as a job in the
+ * transaction that created it, so a rolled-back invitation tells nobody and a committed one is not
+ * lost when its instance stops. The job runs right after the commit, off the request thread.
  */
 @Component
-public class TeamInvitationNotificationListener {
+public class TeamInvitationNotificationListener implements JobHandler {
 
-  private static final Logger log =
-      LoggerFactory.getLogger(TeamInvitationNotificationListener.class);
+  /** The job type; stored in queued rows, so never renamed. */
+  public static final String TYPE = "team.invitation-notification";
 
   private final TeamInvitationNotifier notifier;
+  private final JobEnqueuer jobs;
 
-  public TeamInvitationNotificationListener(TeamInvitationNotifier notifier) {
+  public TeamInvitationNotificationListener(TeamInvitationNotifier notifier, JobEnqueuer jobs) {
     this.notifier = notifier;
+    this.jobs = jobs;
   }
 
-  @Async("reviewNotificationExecutor")
-  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  /** Runs where the event is published — inside the invitation's transaction. */
+  @EventListener
   public void on(TeamInvitationCreated event) {
-    try {
-      notifier.dispatch(event);
-    } catch (RuntimeException ex) {
-      log.warn("team invitation notification failed for team {}", event.teamId(), ex);
-    }
+    jobs.enqueueAndRunAfterCommit(TYPE, JobPayloadCodec.serializeRecord(event));
+  }
+
+  @Override
+  public String type() {
+    return TYPE;
+  }
+
+  @Override
+  public void handle(String payload) {
+    notifier.dispatch(JobPayloadCodec.deserializeRecord(payload, TeamInvitationCreated.class));
   }
 }

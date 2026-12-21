@@ -2002,8 +2002,8 @@
     {
       "type": "timeseries",
       "id": 37,
-      "title": "Listener failures and dropped events",
-      "description": "An add-on's event listener threw, or was too slow and the dispatch queue filled up. Flat in a deployment without add-ons.",
+      "title": "Listener failures",
+      "description": "An add-on's event listener threw. Flat in a deployment without add-ons.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2025,17 +2025,6 @@
           "editorMode": "code",
           "range": true,
           "legendFormat": "failed · {{type}}"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum(increase(qnop_review_events_dropped_total{application=\"qnop\", instance=~\"$instance\"}[$__rate_interval]))",
-          "refId": "B",
-          "editorMode": "code",
-          "range": true,
-          "legendFormat": "dropped (queue full)"
         }
       ],
       "fieldConfig": {

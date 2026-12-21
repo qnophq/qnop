@@ -24,9 +24,10 @@ import java.util.UUID;
 
 /**
  * Review activity worth telling people about (issue #316), published on Spring's application event
- * bus by the review services inside their transactions and consumed by {@link
- * ReviewNotificationListener} after commit. Events carry ids only — the listener re-reads current
- * state, so a rolled-back transaction never leaks a mail and stale event payloads cannot lie.
+ * bus by the review services inside their transactions. {@link ReviewNotificationListener} stores
+ * each one as a job in that same transaction and delivers it after commit (issue #1058). Events
+ * carry ids only — the delivery re-reads current state, so a rolled-back transaction never leaks a
+ * mail and stale event payloads cannot lie.
  */
 public sealed interface ReviewEvent {
 

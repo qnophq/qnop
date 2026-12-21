@@ -87,4 +87,26 @@ class JobPayloadCodecTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Malformed job payload");
   }
+
+  @Test
+  @DisplayName("a field added by a newer release is ignored (#1058)")
+  void ignoresUnknownFields() {
+    UUID id = UUID.randomUUID();
+    assertThat(
+            JobPayloadCodec.deserialize(
+                "{\"versionId\":\"" + id + "\",\"addedLater\":1}", DocumentVersionRef.class))
+        .isEqualTo(new DocumentVersionRef(id));
+  }
+
+  record Invitation(UUID teamId, UUID userId) {}
+
+  @Test
+  @DisplayName("an event record round-trips through serializeRecord/deserializeRecord")
+  void roundTripsARecord() {
+    Invitation invitation = new Invitation(UUID.randomUUID(), UUID.randomUUID());
+    assertThat(
+            JobPayloadCodec.deserializeRecord(
+                JobPayloadCodec.serializeRecord(invitation), Invitation.class))
+        .isEqualTo(invitation);
+  }
 }
