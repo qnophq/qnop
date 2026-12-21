@@ -95,6 +95,15 @@ The contract, rule by rule. Each rule names the change that put it in place.
     the job types it has a handler for, so an instance of the previous release leaves new types
     alone (ADR-0033 amendment).
 
+11. **A page of one release survives assets of another** (#1063). During a rolling update a
+    browser may hold the `index.html` of one release while an instance of the other answers its
+    request for a lazy chunk, whose content-hashed name exists only in the first release. The
+    server answers a missing `/assets/**` file with 404, never with the SPA page, and serves
+    `index.html` uncached (#913); the SPA reloads once when Vite reports the failed import
+    (`vite:preloadError`), which fetches an `index.html` whose chunks match. A second failure
+    within ten seconds is not retried, so a chunk that is really missing cannot loop the page;
+    it takes the normal error path.
+
 Still to come under #891, among others: graceful shutdown, schema and API compatibility across a
 rolling update, and a CI run with several replicas. Each adds its rule here when it lands.
 
