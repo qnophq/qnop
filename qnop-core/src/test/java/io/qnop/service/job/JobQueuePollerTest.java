@@ -21,6 +21,7 @@
 package io.qnop.service.job;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -30,6 +31,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -184,5 +186,116 @@ class JobQueuePollerTest {
     assertThatCode(() -> poller.reap()).doesNotThrowAnyException();
 
     verify(jobService).reapStale();
+  }
+
+  @Test
+  @DisplayName("the reaper also deletes one batch of finished jobs past the retention (#1058)")
+  void reapPurgesFinishedJobs() {
+    new JobQueuePoller(jobService, 5000, Duration.ofDays(3), false).reap();
+
+    verify(jobService).purgeDone(Duration.ofDays(3));
+  }
+
+  @Test
+  @DisplayName("a retention that is not positive is refused at startup")
+  void retentionMustBePositive() {
+    assertThatThrownBy(() -> new JobQueuePoller(jobService, 5000, Duration.ZERO, false))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("qnop.jobs.retention");
+  }
+
+  @Test
+  @DisplayName("a job enqueued to run after commit is claimed by id and run (#1058)")
+  void afterCommitRunsTheClaimedJob() {
+    UUID id = UUID.randomUUID();
+    when(jobService.claim(id)).thenReturn(true);
+
+    new JobQueuePoller(jobService, 5000, Duration.ofDays(7), true).onEnqueued(new JobEnqueued(id));
+
+    verify(jobService).runOne(id);
+  }
+
+  @Test
+  @DisplayName("a job another worker claimed first is not run again after commit")
+  void afterCommitLeavesAClaimedJobAlone() {
+    UUID id = UUID.randomUUID();
+    when(jobService.claim(id)).thenReturn(false);
+
+    new JobQueuePoller(jobService, 5000, Duration.ofDays(7), true).onEnqueued(new JobEnqueued(id));
+
+    verify(jobService, never()).runOne(any());
+  }
+
+  @Test
+  @DisplayName("a failing after-commit job is recorded like any other")
+  void afterCommitFailureIsRecorded() {
+    UUID id = UUID.randomUUID();
+    when(jobService.claim(id)).thenReturn(true);
+    RuntimeException boom = new IllegalStateException("smtp down");
+    Mockito.doThrow(boom).when(jobService).runOne(id);
+
+    new JobQueuePoller(jobService, 5000, Duration.ofDays(7), true).onEnqueued(new JobEnqueued(id));
+
+    verify(jobService).recordFailure(id, boom);
+  }
+
+  @Test
+  @DisplayName("a claim that fails leaves the job to the poller instead of failing the commit")
+  void afterCommitClaimErrorIsContained() {
+    UUID id = UUID.randomUUID();
+    when(jobService.claim(id)).thenThrow(new IllegalStateException("pool exhausted"));
+    JobQueuePoller inline = new JobQueuePoller(jobService, 5000, Duration.ofDays(7), true);
+
+    assertThatCode(() -> inline.onEnqueued(new JobEnqueued(id))).doesNotThrowAnyException();
+    verify(jobService, never()).runOne(any());
+  }
+
+  @Test
+  @DisplayName("a stopping instance runs nothing after commit; the job waits for a poller")
+  void afterCommitSkipsWhileStopping() {
+    JobQueuePoller inline = new JobQueuePoller(jobService, 5000, Duration.ofDays(7), true);
+    inline.stopClaiming();
+
+    inline.onEnqueued(new JobEnqueued(UUID.randomUUID()));
+
+    verify(jobService, never()).claim(any());
+  }
+
+  @Test
+  @DisplayName("before the worker starts, an after-commit job is simply left to the poller")
+  void afterCommitBeforeStartIsLeftToThePoller() {
+    poller.onEnqueued(new JobEnqueued(UUID.randomUUID()));
+
+    verify(jobService, never()).claim(any());
+  }
+
+  @Test
+  @DisplayName("the heartbeat extends every job this instance runs, not just one")
+  void heartbeatCoversConcurrentJobs() {
+    UUID polled = UUID.randomUUID();
+    UUID afterCommit = UUID.randomUUID();
+    JobQueuePoller inline = new JobQueuePoller(jobService, 5000, Duration.ofDays(7), true);
+    when(jobService.claimNext()).thenReturn(Optional.of(polled), Optional.empty());
+    when(jobService.claim(afterCommit)).thenReturn(true);
+    when(jobService.heartbeat(any())).thenReturn(true);
+    Mockito.doAnswer(
+            inv -> {
+              inline.onEnqueued(new JobEnqueued(afterCommit)); // starts while `polled` runs
+              return null;
+            })
+        .when(jobService)
+        .runOne(polled);
+    Mockito.doAnswer(
+            inv -> {
+              inline.heartbeat(); // both run now
+              return null;
+            })
+        .when(jobService)
+        .runOne(afterCommit);
+
+    inline.poll();
+
+    verify(jobService).heartbeat(polled);
+    verify(jobService).heartbeat(afterCommit);
   }
 }

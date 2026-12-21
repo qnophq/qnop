@@ -114,7 +114,7 @@ class TeamMembershipNotificationAuditIT extends SeededIntegrationTest {
         BETA.toString());
   }
 
-  /** Delivery is asynchronous (after commit, on the notification executor). */
+  /** Delivery runs as a job after commit (issue #1058); tests wait for it inline. */
   private static void eventually(BooleanSupplier condition) throws InterruptedException {
     long deadline = System.nanoTime() + 5_000_000_000L;
     while (!condition.getAsBoolean()) {

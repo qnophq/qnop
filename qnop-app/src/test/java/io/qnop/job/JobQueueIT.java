@@ -27,6 +27,7 @@ import io.qnop.bootstrap.AbstractIntegrationTest;
 import io.qnop.entity.Job;
 import io.qnop.entity.JobStatus;
 import io.qnop.repository.JobRepository;
+import io.qnop.service.job.JobEnqueuer;
 import io.qnop.service.job.JobHandler;
 import io.qnop.service.job.JobQueuePoller;
 import io.qnop.service.job.JobService;
@@ -34,6 +35,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -58,6 +60,7 @@ class JobQueueIT extends AbstractIntegrationTest {
   static final String TYPE = "test.job";
 
   @Autowired private JobService jobService;
+  @Autowired private JobEnqueuer jobEnqueuer;
   @Autowired private JobQueuePoller poller;
   @Autowired private JobRepository jobRepository;
   @Autowired private TestJobHandler handler;
@@ -278,13 +281,13 @@ class JobQueueIT extends AbstractIntegrationTest {
             () ->
                 tx.execute(
                     status -> {
-                      UUID id = jobRepository.claimNext("worker-a").orElseThrow();
+                      UUID id = jobRepository.claimNext("worker-a", List.of(TYPE)).orElseThrow();
                       aClaimed.countDown();
                       await(bDone);
                       return id;
                     }));
     await(aClaimed);
-    UUID b = tx.execute(status -> jobRepository.claimNext("worker-b").orElseThrow());
+    UUID b = tx.execute(status -> jobRepository.claimNext("worker-b", List.of(TYPE)).orElseThrow());
     bDone.countDown();
 
     assertThat(a.get(30, TimeUnit.SECONDS)).isNotEqualTo(b);
@@ -319,6 +322,110 @@ class JobQueueIT extends AbstractIntegrationTest {
 
     assertThat(handler.invocations.get()).isEqualTo(1); // not handled twice
     assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.DONE);
+  }
+
+  @Test
+  @DisplayName("a worker claims only job types it has a handler for (#1058)")
+  void unknownTypesAreLeftAlone() {
+    UUID foreign = jobService.enqueue("a.type.from.a.newer.release", "{}");
+    UUID known = jobService.enqueue(TYPE, "{}");
+
+    poller.poll();
+
+    assertThat(jobRepository.findById(known).orElseThrow().getStatus()).isEqualTo(JobStatus.DONE);
+    Job untouched = jobRepository.findById(foreign).orElseThrow();
+    assertThat(untouched.getStatus()).isEqualTo(JobStatus.PENDING);
+    assertThat(untouched.getAttempts()).isZero();
+  }
+
+  @Test
+  @DisplayName("a job is claimed by id once, only while due, and only for a known type (#1058)")
+  void claimByIdIsExclusive() {
+    UUID id = jobService.enqueue(TYPE, "{}");
+    UUID later = jobService.enqueue(TYPE, "{}");
+    jdbc.update("UPDATE job SET run_after = now() + interval '1 hour' WHERE id = ?", later);
+    UUID foreign = jobService.enqueue("a.type.from.a.newer.release", "{}");
+
+    assertThat(jobService.claim(id)).isTrue();
+    assertThat(jobService.claim(id)).isFalse();
+    assertThat(jobService.claim(later)).isFalse();
+    assertThat(jobService.claim(foreign)).isFalse();
+    assertThat(jdbc.queryForObject("SELECT locked_by FROM job WHERE id = ?", String.class, id))
+        .isEqualTo(jobService.workerId());
+  }
+
+  @Test
+  @DisplayName("a job enqueued to run after commit has run once the transaction commits (#1058)")
+  void runAfterCommitRunsOnCommit() {
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+
+    UUID id =
+        tx.execute(
+            status -> {
+              UUID queued = jobEnqueuer.enqueueAndRunAfterCommit(TYPE, "{}");
+              assertThat(handler.invocations.get()).isZero(); // not before the commit
+              return queued;
+            });
+
+    assertThat(handler.invocations.get()).isEqualTo(1);
+    assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.DONE);
+  }
+
+  @Test
+  @DisplayName("a rolled-back transaction neither keeps nor runs its after-commit job")
+  void runAfterCommitRollsBack() {
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+
+    assertThatThrownBy(
+            () ->
+                tx.executeWithoutResult(
+                    status -> {
+                      jobEnqueuer.enqueueAndRunAfterCommit(TYPE, "{}");
+                      throw new IllegalStateException("caller failed after enqueue");
+                    }))
+        .isInstanceOf(IllegalStateException.class);
+
+    assertThat(handler.invocations.get()).isZero();
+    assertThat(jobRepository.count()).isZero();
+  }
+
+  @Test
+  @DisplayName("an after-commit job that fails is retried by the queue like any other")
+  void runAfterCommitFailureIsRetried() {
+    handler.failFirstN = 1;
+
+    UUID id = jobEnqueuer.enqueueAndRunAfterCommit(TYPE, "{}");
+
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.PENDING);
+    assertThat(job.getAttempts()).isEqualTo(1);
+    makeDue(id);
+    poller.poll();
+    assertThat(jobRepository.findById(id).orElseThrow().getStatus()).isEqualTo(JobStatus.DONE);
+  }
+
+  @Test
+  @DisplayName("the reaper deletes finished jobs past the retention and keeps everything else")
+  void finishedJobsArePurged() {
+    UUID oldDone = jobService.enqueue(TYPE, "{}");
+    UUID freshDone = jobService.enqueue(TYPE, "{}");
+    poller.poll();
+    UUID oldFailed = jobService.enqueue(TYPE, "{}");
+    UUID oldPending = jobService.enqueue(TYPE, "{}");
+    jdbc.update("UPDATE job SET status = 'FAILED' WHERE id = ?", oldFailed);
+    jdbc.update(
+        "UPDATE job SET updated_at = now() - interval '8 days' WHERE id IN (?, ?, ?)",
+        oldDone,
+        oldFailed,
+        oldPending);
+    jdbc.update("UPDATE job SET run_after = now() + interval '1 hour' WHERE id = ?", oldPending);
+
+    poller.reap();
+
+    assertThat(jobRepository.findById(oldDone)).isEmpty();
+    assertThat(jobRepository.findById(freshDone)).isPresent();
+    assertThat(jobRepository.findById(oldFailed)).isPresent();
+    assertThat(jobRepository.findById(oldPending)).isPresent();
   }
 
   private void makeDue(UUID id) {

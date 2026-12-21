@@ -24,24 +24,31 @@ import io.qnop.entity.Document;
 import io.qnop.observability.metrics.ReviewEventMeters;
 import io.qnop.observability.metrics.ReviewEventMeters.Type;
 import io.qnop.repository.DocumentRepository;
+import io.qnop.service.job.JobEnqueuer;
+import io.qnop.service.job.JobHandler;
 import io.qnop.service.review.ReviewEvent;
+import io.qnop.service.review.ReviewEventCodec;
 import io.qnop.spi.event.PublishedEvent;
 import io.qnop.spi.event.PublishedEventListener;
 import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Async;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
  * Bridges the internal {@link ReviewEvent} stream to the published catalogue (issue #685,
- * ADR-0059). {@code AFTER_COMMIT} so a rolled-back action is never announced; {@code @Async} on a
- * dedicated bounded executor so no listener ever runs on the request thread; each listener wrapped
- * so one that throws costs itself, never its siblings or the action. With no registered listener
- * (the Community default) the mapping is skipped entirely.
+ * ADR-0059), through the durable job queue (issue #1058, ADR-0033).
+ *
+ * <p>The event is stored as a job in the transaction that raised it (outbox), so a rolled-back
+ * action is never announced and a committed one survives its instance stopping; the job runs right
+ * after the commit, never on the request thread. Each listener is wrapped so one that throws costs
+ * itself, never its siblings or the action; a listener's failure is counted and not retried, since
+ * a retry would repeat the event to the listeners that did take it. With no registered listener
+ * (the Community default) nothing is stored at all.
  *
  * <p><strong>Anonymity (ADR-0038):</strong> in an anonymous review the actor's identity never
  * enters the published stream — {@code actorId} is nulled before any listener hears the event. The
@@ -50,21 +57,27 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * silence.
  */
 @Component
-public class PublishedEventDispatcher {
+public class PublishedEventDispatcher implements JobHandler {
+
+  /** The job type; stored in queued rows, so never renamed. */
+  public static final String TYPE = "review.published-event";
 
   private static final Logger log = LoggerFactory.getLogger(PublishedEventDispatcher.class);
 
   private final List<PublishedEventListener> listeners;
   private final DocumentRepository documents;
   private final ReviewEventMeters meters;
+  private final JobEnqueuer jobs;
 
   public PublishedEventDispatcher(
       List<PublishedEventListener> listeners,
       DocumentRepository documents,
-      ReviewEventMeters meters) {
+      ReviewEventMeters meters,
+      JobEnqueuer jobs) {
     this.listeners = List.copyOf(listeners);
     this.documents = documents;
     this.meters = meters;
+    this.jobs = jobs;
   }
 
   /** The event's kind as a meter tag; exhaustive, so a new event cannot go uncounted. */
@@ -89,23 +102,39 @@ public class PublishedEventDispatcher {
   }
 
   /**
-   * Counts the event on the thread that committed it (issue #962). Not on the dispatch executor:
-   * that one drops when an add-on's listener is slow, which is exactly when the count is looked at,
-   * and what happened in reviews is worth seeing where nothing listens at all.
+   * Counts the event on the thread that committed it (issue #962), not in the delivery job: what
+   * happened in reviews is worth seeing where nothing listens at all.
    */
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void count(ReviewEvent event) {
     meters.committed(typeOf(event));
   }
 
-  @Async("publishedEventExecutor")
-  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  /** Runs where the event is published — inside the action's transaction, so both commit as one. */
+  @EventListener
   public void on(ReviewEvent event) {
-    Type type = typeOf(event);
     if (listeners.isEmpty()) {
       return;
     }
-    PublishedEvent published = PublishedEventMapper.map(event, Instant.now(), isAnonymous(event));
+    jobs.enqueueAndRunAfterCommit(TYPE, ReviewEventCodec.encode(event, Instant.now()));
+  }
+
+  @Override
+  public String type() {
+    return TYPE;
+  }
+
+  /** Delivers a stored event to every listener; anonymity is read now, when it is delivered. */
+  @Override
+  public void handle(String payload) {
+    if (listeners.isEmpty()) {
+      return; // queued by an instance that had listeners; this one has none to tell
+    }
+    ReviewEventCodec.Stored stored = ReviewEventCodec.decode(payload);
+    ReviewEvent event = stored.event();
+    Type type = typeOf(event);
+    PublishedEvent published =
+        PublishedEventMapper.map(event, stored.occurredAt(), isAnonymous(event));
     for (PublishedEventListener listener : listeners) {
       try {
         listener.on(published);

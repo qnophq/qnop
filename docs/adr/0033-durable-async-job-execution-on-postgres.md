@@ -88,3 +88,44 @@ again by another instance while the first still ran it.
   state; and a previous-release reaper does not clear `locked_by`, so a job it reclaimed and a new
   worker claims is protected only by the new lease. Both need a job running past the old five-minute
   threshold during the update window; idempotent handlers keep the outcome correct.
+
+## Amendment (2026-12-21, #1058): notifications and published events are jobs too
+
+Review notifications (mail and in-app), team invitation notifications and the published event
+stream (ADR-0059) ran as `@Async` `AFTER_COMMIT` listeners on in-memory executors. An instance that
+stops, which is routine during rolling updates and scale-down, lost whatever was still queued there.
+They now go through the job queue:
+
+- **Outbox.** The listener stores the event as a job where the event is published, inside the
+  transaction of the action that raised it: `review.notification`, `team.invitation-notification`,
+  and `review.published-event`. The last one is stored only when a `PublishedEventListener` is
+  installed, so Community writes no extra rows for it. A rolled-back action stores nothing; a
+  committed one is not lost.
+- **Run after commit.** `JobEnqueuer.enqueueAndRunAfterCommit` also announces the job, and after the
+  commit the instance that wrote it claims the job by id and runs it on one of two threads of its
+  own, with the same lease, heartbeat and failure bookkeeping as a polled job. A notification
+  therefore goes out as fast as before, not on the next poll. When that instance is stopping, the
+  hand-over queue (200) is full, or another worker got there first, the job simply waits for any
+  instance's poller. Extraction and re-anchoring keep the plain `enqueue`.
+- **Payload.** A review event is stored as `{"kind", "occurredAt", "event"}`. `kind` is a name of
+  its own, not the class name, because one release reads what the previous one wrote. A published
+  event's `occurredAt` is now the time the action happened, not the time it was delivered.
+- **Delivery semantics.** At least once. A notification job that fails on the database is retried
+  with backoff; one channel failing is still caught per delivery and not retried. A crash between a
+  send and `DONE` sends again. A published-event listener that throws is counted and not retried,
+  since a retry would repeat the event to the listeners that took it.
+- **Known types only.** A worker claims, by poll or by id, only the job types it has a handler for.
+  A previous release in a rolling update therefore leaves a job type it does not know to the
+  instances that do, instead of failing it after its retries. This holds from this release on. A
+  release without the filter still claims unknown types and fails them with backoff (10 s, 20 s,
+  40 s, …). The after-commit path makes that rare, because a new job usually runs on the instance
+  that wrote it before any poller sees it.
+- **Retention.** `DONE` rows used to be kept forever, and notifications would make the table grow
+  with every comment. The reaper now deletes up to 1000 `DONE` jobs per tick that finished more than
+  `qnop.jobs.retention` ago (`QNOP_JOBS_RETENTION`, default seven days), using the partial index
+  `ix_job_done_updated_at`. `FAILED` jobs are kept, since they are rare and worth reading.
+- **Gone.** The `reviewNotificationExecutor` and `publishedEventExecutor` beans, the
+  `qnop.events.sync-dispatch` switch and the `qnop.review.events.dropped` meter. Nothing is dropped
+  any more. Account mails of the anti-enumeration flows (#903) keep their own executor: they run
+  off the request thread for timing reasons, a lost one is recovered by asking again, and that
+  executor drains on shutdown.

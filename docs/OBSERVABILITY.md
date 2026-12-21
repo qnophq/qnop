@@ -147,7 +147,6 @@ The names below are Micrometer's. Prometheus shows them with underscores and a u
 | `qnop.users` | gauge | `status` = enabled, pending, disabled | database | Accounts. `pending`: self-registered, e-mail address not yet confirmed |
 | `qnop.review.events` | counter | `type` = the eight review events | instance | Committed review events: annotations created and decided, comments, uploads, workflow changes |
 | `qnop.review.events.listener.failures` | counter | `type` | instance | An add-on's event listener threw |
-| `qnop.review.events.dropped` | counter | – | instance | Events not handed to listeners because the dispatch queue was full |
 
 ### Sign-in and mail
 

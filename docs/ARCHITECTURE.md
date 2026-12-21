@@ -55,7 +55,7 @@ A Vite + React + TypeScript + MaterialUI SPA (`qnop-ui/`) talking to the Spring 
 
 - **PostgreSQL** — relational data: users, teams, documents (metadata), versions, reviews, annotations (anchor payload as `jsonb`), workflow state, audit log.
 - **S3-compatible object storage** — binary documents, never in Postgres ([ADR-0005](adr/0005-binary-documents-in-object-storage.md)).
-- **Durable job queue on Postgres** — extraction, re-anchoring and mail jobs run through a `job` table with SKIP LOCKED workers ([ADR-0033](adr/0033-durable-async-job-execution-on-postgres.md)); scheduled work coordinates via ShedLock ([ADR-0029](adr/0029-distributed-scheduler-locks.md)).
+- **Durable job queue on Postgres** — extraction, re-anchoring, review and team notifications (mail and in-app) and the published event stream run through a `job` table with SKIP LOCKED workers on every instance ([ADR-0033](adr/0033-durable-async-job-execution-on-postgres.md)). Notifications are written in the transaction of the action that caused them and run right after its commit. Only the account mails of registration and password reset still use an in-memory executor. Scheduled work coordinates via ShedLock ([ADR-0029](adr/0029-distributed-scheduler-locks.md)).
 - **Object-storage staging** — uploads stage through a `storage_object` registry with an orphan reaper ([ADR-0036](adr/0036-object-storage-lifecycle-staging-and-reaper.md)).
 - **Redis / OpenSearch / pgvector** — deliberately deferred ([ADR-0013](adr/0013-redis-and-search-deferred.md)).
 

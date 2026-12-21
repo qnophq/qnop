@@ -20,7 +20,6 @@
  */
 package io.qnop.bootstrap;
 
-import io.qnop.observability.metrics.ReviewEventMeters;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,42 +29,13 @@ import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 /**
- * Async plumbing for the app (issue #316). The only async consumer today is the review notification
- * listener; it gets a small, bounded executor of its own so a slow SMTP server can back up
- * notification mails without touching request threads or the scheduler.
+ * Async plumbing for the app (issue #316). The one async consumer left is the account mail of the
+ * anti-enumeration flows. Review and team notifications and the published event stream run on the
+ * durable job queue instead (issue #1058, ADR-0033), so a stopping instance cannot lose them.
  */
 @Configuration
 @EnableAsync
 public class AsyncConfiguration {
-
-  /** Bounded executor for review notification mails; overflow runs in the caller thread. */
-  @Bean(name = "reviewNotificationExecutor")
-  @ConditionalOnProperty(
-      name = "qnop.notifications.sync-dispatch",
-      havingValue = "false",
-      matchIfMissing = true)
-  public ThreadPoolTaskExecutor reviewNotificationExecutor() {
-    ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-    executor.setThreadNamePrefix("review-notify-");
-    executor.setCorePoolSize(1);
-    executor.setMaxPoolSize(2);
-    executor.setQueueCapacity(200);
-    // CallerRunsPolicy: if the queue is full the committing thread sends the mail itself —
-    // slower, but nothing is silently dropped.
-    executor.setRejectedExecutionHandler(
-        new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
-    return executor;
-  }
-
-  /**
-   * Integration tests flip {@code qnop.notifications.sync-dispatch} to run the listener in the
-   * committing thread: deterministic assertions, and no async reader racing the per-test TRUNCATE.
-   */
-  @Bean(name = "reviewNotificationExecutor")
-  @ConditionalOnProperty(name = "qnop.notifications.sync-dispatch", havingValue = "true")
-  public TaskExecutor syncReviewNotificationExecutor() {
-    return new SyncTaskExecutor();
-  }
 
   /**
    * Sends the account mails of the anti-enumeration flows (registration, password-reset request)
@@ -122,43 +92,13 @@ public class AsyncConfiguration {
     }
   }
 
-  /** Synchronous variant for integration tests (same switch as the review notifications). */
+  /**
+   * Integration tests flip {@code qnop.notifications.sync-dispatch} to send in the committing
+   * thread: deterministic assertions, and no async reader racing the per-test TRUNCATE.
+   */
   @Bean(name = "mailDispatchExecutor")
   @ConditionalOnProperty(name = "qnop.notifications.sync-dispatch", havingValue = "true")
   public TaskExecutor syncMailDispatchExecutor() {
-    return new SyncTaskExecutor();
-  }
-
-  /**
-   * Dispatches the published event stream (issue #685, ADR-0059). Bounded, and full means DROP
-   * (warn-logged) rather than CallerRuns: an extension's slow listener must never be able to slow
-   * the committing request thread — delivery is best-effort by contract, and a consumer needing
-   * durability queues on its own side.
-   */
-  @Bean(name = "publishedEventExecutor")
-  @ConditionalOnProperty(
-      name = "qnop.events.sync-dispatch",
-      havingValue = "false",
-      matchIfMissing = true)
-  public ThreadPoolTaskExecutor publishedEventExecutor(ReviewEventMeters meters) {
-    ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-    executor.setThreadNamePrefix("published-event-");
-    executor.setCorePoolSize(1);
-    executor.setMaxPoolSize(2);
-    executor.setQueueCapacity(500);
-    executor.setRejectedExecutionHandler(
-        (task, pool) -> {
-          meters.dropped();
-          org.slf4j.LoggerFactory.getLogger(AsyncConfiguration.class)
-              .warn("published-event queue full — dropping one event dispatch");
-        });
-    return executor;
-  }
-
-  /** Synchronous variant for tests that assert on delivered events. */
-  @Bean(name = "publishedEventExecutor")
-  @ConditionalOnProperty(name = "qnop.events.sync-dispatch", havingValue = "true")
-  public TaskExecutor syncPublishedEventExecutor() {
     return new SyncTaskExecutor();
   }
 }

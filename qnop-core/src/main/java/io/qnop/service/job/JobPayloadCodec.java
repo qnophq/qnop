@@ -56,4 +56,27 @@ public final class JobPayloadCodec {
       throw new IllegalArgumentException("Malformed job payload: " + payload, e);
     }
   }
+
+  /**
+   * Serializes an event record that a job carries as it is (issue #1058), for a handler outside
+   * this package whose payload is an event of its own rather than a {@link JobPayload}.
+   */
+  public static String serializeRecord(Record payload) {
+    try {
+      return MAPPER.writeValueAsString(payload);
+    } catch (JacksonException e) {
+      throw new IllegalStateException("Failed to serialize job payload: " + payload, e);
+    }
+  }
+
+  /**
+   * Reads a record written by {@link #serializeRecord}; malformed fails as {@link #deserialize}.
+   */
+  public static <T extends Record> T deserializeRecord(String payload, Class<T> type) {
+    try {
+      return MAPPER.readValue(payload, type);
+    } catch (JacksonException | IllegalArgumentException e) {
+      throw new IllegalArgumentException("Malformed job payload: " + payload, e);
+    }
+  }
 }

@@ -42,8 +42,13 @@ import io.qnop.repository.DocumentVersionRepository;
 import io.qnop.repository.ReviewParticipantRepository;
 import io.qnop.repository.UserRepository;
 import io.qnop.repository.UserSettingRepository;
+import io.qnop.service.job.JobQueuePoller;
+import io.qnop.service.job.JobService;
 import io.qnop.service.mail.MailService;
 import io.qnop.service.mail.MailTemplateKey;
+import io.qnop.service.review.ReviewEvent;
+import io.qnop.service.review.ReviewEventCodec;
+import io.qnop.service.review.ReviewNotificationListener;
 import io.qnop.testsupport.SeededIntegrationTest;
 import java.io.ByteArrayOutputStream;
 import java.util.Map;
@@ -87,6 +92,8 @@ class ReviewNotificationIT extends SeededIntegrationTest {
   @MockitoBean private MailService mail;
 
   @Autowired private DocumentRepository documents;
+  @Autowired private JobService jobService;
+  @Autowired private JobQueuePoller poller;
   @Autowired private DocumentVersionRepository versions;
   @Autowired private ReviewParticipantRepository participants;
   @Autowired private UserRepository users;
@@ -175,6 +182,28 @@ class ReviewNotificationIT extends SeededIntegrationTest {
     // mail itself, not a second workflow mail.
     verify(mail, after(300).never())
         .sendMailFromTemplate(eq(MailTemplateKey.REVIEW_WORKFLOW_CHANGED), any(), anyMap(), any());
+  }
+
+  @Test
+  @DisplayName("a notification queued by an instance that stopped is sent by any poller (#1058)")
+  void aQueuedNotificationOutlivesItsInstance() {
+    seedDocument(false);
+    // What an instance leaves behind when it stops between the commit and the send: the job.
+    jobService.enqueue(
+        ReviewNotificationListener.TYPE,
+        ReviewEventCodec.encode(
+            new ReviewEvent.WorkflowChanged(documentId, MEMBER_ID, "IN_REVIEW", "CANCELLED", true),
+            java.time.Instant.now()));
+    verify(mail, after(300).never()).sendMailFromTemplate(any(), any(), anyMap(), any());
+
+    poller.poll();
+
+    verify(mail, timeout(5000))
+        .sendMailFromTemplate(
+            eq(MailTemplateKey.REVIEW_WORKFLOW_CHANGED),
+            eq(emailOf(AUDITOR_ID)),
+            anyMap(),
+            eq("en"));
   }
 
   @Test

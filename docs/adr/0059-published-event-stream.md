@@ -55,3 +55,25 @@ Dispatch is asynchronous on a small pool; once it widens past one thread, events
 - **Publish the audit trail** — rejected: operator-facing names would freeze; the compliance log is not an API.
 - **Reuse `ReviewNotificationSink`** — rejected: recipient-shaped; a channel would have to pretend to be a recipient and dedup by hand.
 - **CallerRuns backpressure** — rejected for this seam: it converts a slow extension into slow requests, violating the isolation constraint that motivated the seam.
+
+## Amendment (2026-12-21, #1058): delivery through the durable job queue
+
+The bounded in-memory executor is gone. While at least one `PublishedEventListener` is installed,
+each review event is stored as a `review.published-event` job in the transaction that raised it.
+The job runs right after the commit on the instance that wrote it and, if that instance stops
+first, on any instance's poller (ADR-0033 amendment of the same date). What changes for a consumer:
+
+- **Nothing is dropped.** A slow listener no longer fills a queue whose overflow is discarded. It
+  holds one of the job threads and delays the events behind it; the request thread is still never
+  involved. The `qnop.review.events.dropped` meter is removed.
+- **At least once, not best-effort.** A committed event survives its instance stopping. A crash
+  after a listener heard an event and before the job was marked done delivers it again, so
+  consumers should tolerate a repeat. A listener that throws is still logged, counted and not
+  retried: a retry would repeat the event to its siblings that took it.
+- **`occurredAt`** is the time of the action, stored with the job, not the time of delivery.
+- **Any instance may deliver.** Usually it is the instance that committed the event, but after a
+  stop it is whichever instance's poller claims the job. A consumer that needs every event on every
+  instance (the live feed, §2.4 of #891) still needs its own fan-out.
+
+Durable delivery to the consumer's own destination (webhook retries, signing, SSRF policy) remains
+the consumer's job.

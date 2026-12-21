@@ -20,6 +20,7 @@
  */
 package io.qnop.repository;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -34,8 +35,20 @@ public interface JobRepositoryCustom {
    * SKIP LOCKED} (so concurrent workers never grab the same row), flips it to {@code RUNNING},
    * bumps {@code attempts} and the row version, records the owner and starts its lease. Returns its
    * id, or empty when nothing is due. Must run inside a transaction.
+   *
+   * <p>Only jobs of the given {@code types} are claimed: the ones this instance has a handler for.
+   * During a rolling update an instance of the previous release therefore leaves a job type it does
+   * not know to the instances that do, instead of failing it (issue #1058).
    */
-  Optional<UUID> claimNext(String workerId);
+  Optional<UUID> claimNext(String workerId, Collection<String> types);
+
+  /**
+   * Claims one specific job for {@code workerId} if it is still {@code PENDING} and due — the
+   * run-after-commit path, which runs a job on the instance that just wrote it (issue #1058). Like
+   * {@link #claimNext}, only a job of one of {@code types} is claimed. Returns false when the
+   * poller of some instance got there first. Its own short transaction.
+   */
+  boolean claim(UUID id, String workerId, Collection<String> types);
 
   /**
    * Extends the lease of a job {@code workerId} is running by refreshing {@code updated_at}.
@@ -60,4 +73,11 @@ public interface JobRepositoryCustom {
 
   /** How many {@code RUNNING} jobs {@link #reapExpiredLeases} would reclaim now. */
   long countExpiredLeases(long leaseSeconds);
+
+  /**
+   * Deletes up to {@code limit} {@code DONE} jobs that finished more than {@code retentionSeconds}
+   * ago. {@code FAILED} jobs are kept: they are rare and worth reading. Returns how many were
+   * deleted.
+   */
+  int purgeDone(long retentionSeconds, int limit);
 }
