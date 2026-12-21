@@ -316,18 +316,27 @@ networkPolicy:
 
 # -- EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or
 # operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`.
+# @default -- one PostgreSQL pod; the individual settings are listed below
 postgresql:
+  # -- Deploy the bundled PostgreSQL pod.
   enabled: true
   # -- Existing Secret with the bundled database's password (key `password`). Empty = generated
   # once and kept. Required under Argo CD and other `helm template` renderers.
   existingSecret: ""
   image:
+    # -- PostgreSQL image repository.
     repository: docker.io/library/postgres
+    # -- PostgreSQL image tag, pinned by digest and kept current by Renovate.
+    # @default -- `18@sha256:…` (see `values.yaml`)
     tag: "18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a"
+    # -- Image pull policy.
     pullPolicy: IfNotPresent
   persistence:
+    # -- Size of the PostgreSQL PersistentVolumeClaim.
     size: 8Gi
+    # -- StorageClass of the PersistentVolumeClaim; empty uses the cluster default.
     storageClass: ""
+  # -- Resource requests and limits of the PostgreSQL container.
   resources:
     requests:
       cpu: 100m
@@ -337,18 +346,27 @@ postgresql:
 
 # -- EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an
 # operator-run store in production and set `objectStorage.*`.
+# @default -- one MinIO pod; the individual settings are listed below
 minio:
+  # -- Deploy the bundled MinIO pod.
   enabled: true
   # -- Existing Secret with the bundled MinIO's root credentials (keys `access-key`,
   # `secret-key`). Empty = generated once and kept. Required under `helm template` renderers.
   existingSecret: ""
   image:
+    # -- MinIO image repository.
     repository: cgr.dev/chainguard/minio
+    # -- MinIO image tag, pinned by digest and kept current by Renovate.
+    # @default -- `latest@sha256:…` (see `values.yaml`)
     tag: "latest@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec"
+    # -- Image pull policy.
     pullPolicy: IfNotPresent
   persistence:
+    # -- Size of the MinIO PersistentVolumeClaim.
     size: 20Gi
+    # -- StorageClass of the PersistentVolumeClaim; empty uses the cluster default.
     storageClass: ""
+  # -- Resource requests and limits of the MinIO container.
   resources:
     requests:
       cpu: 100m
