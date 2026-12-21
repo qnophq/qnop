@@ -101,14 +101,15 @@ public class JobRepositoryImpl implements JobRepositoryCustom {
       return false;
     }
     // A poller holding the row lock makes this wait for its commit; the re-checked status then
-    // no longer matches, so the job is never claimed twice.
+    // no longer matches, so the job is never claimed twice. No run_after check: the job was just
+    // enqueued to run now, and run_after comes from the instance's clock, which may be ahead of
+    // the database's.
     return entityManager
             .createNativeQuery(
                 """
                 UPDATE job SET status = 'RUNNING', attempts = attempts + 1, locked_by = :workerId,
                                updated_at = now(), version = version + 1
-                WHERE id = :id AND status = 'PENDING' AND run_after <= now()
-                  AND type IN (:types)
+                WHERE id = :id AND status = 'PENDING' AND type IN (:types)
                 """)
             .setParameter("id", id)
             .setParameter("workerId", workerId)

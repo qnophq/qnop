@@ -100,26 +100,37 @@ They now go through the job queue:
   transaction of the action that raised it: `review.notification`, `team.invitation-notification`,
   and `review.published-event`. The last one is stored only when a `PublishedEventListener` is
   installed, so Community writes no extra rows for it. A rolled-back action stores nothing; a
-  committed one is not lost.
+  committed one is not lost. The flip side: a failure to write the job fails the action itself,
+  as any other write in its transaction would.
 - **Run after commit.** `JobEnqueuer.enqueueAndRunAfterCommit` also announces the job, and after the
   commit the instance that wrote it claims the job by id and runs it on one of two threads of its
-  own, with the same lease, heartbeat and failure bookkeeping as a polled job. A notification
+  own, with the same lease, heartbeat and failure bookkeeping as a polled job. The claim by id
+  does not check `run_after`, which comes from the instance's clock: an instance ahead of the
+  database would otherwise miss its own job. A notification
   therefore goes out as fast as before, not on the next poll. When that instance is stopping, the
   hand-over queue (200) is full, or another worker got there first, the job simply waits for any
   instance's poller. Extraction and re-anchoring keep the plain `enqueue`.
 - **Payload.** A review event is stored as `{"kind", "occurredAt", "event"}`. `kind` is a name of
   its own, not the class name, because one release reads what the previous one wrote. A published
   event's `occurredAt` is now the time the action happened, not the time it was delivered.
-- **Delivery semantics.** At least once. A notification job that fails on the database is retried
-  with backoff; one channel failing is still caught per delivery and not retried. A crash between a
-  send and `DONE` sends again. A published-event listener that throws is counted and not retried,
-  since a retry would repeat the event to the listeners that took it.
+- **Delivery semantics.** The job protects against losing the *instance*, not against a failing
+  *channel*. A notification job that fails before it delivers (the database) is retried with
+  backoff. A channel that fails during delivery — an SMTP outage — is still caught, logged and
+  not retried, exactly as before, because a retry of the whole job would repeat the in-app
+  notification and the mails that did go out; retrying per channel is a follow-up (#1062). A crash
+  between a send and `DONE` sends again, so delivery is at least once. A published-event listener
+  that throws is counted and not retried, for the same reason.
+- **Payload compatibility.** Payload readers ignore fields they do not know, so an instance of the
+  previous release reads a payload to which a newer release added a field.
 - **Known types only.** A worker claims, by poll or by id, only the job types it has a handler for.
   A previous release in a rolling update therefore leaves a job type it does not know to the
-  instances that do, instead of failing it after its retries. This holds from this release on. A
-  release without the filter still claims unknown types and fails them with backoff (10 s, 20 s,
-  40 s, …). The after-commit path makes that rare, because a new job usually runs on the instance
-  that wrote it before any poller sees it.
+  instances that do, instead of failing it after its retries. This holds from this release on.
+  **One-time transition:** the release before this one has no filter. During the update to this
+  release its pollers claim the new job types and fail each attempt (backoff 10 s, 20 s, 40 s, …,
+  five attempts). A new job usually runs on the instance that wrote it right after the commit, before
+  any poller sees it; but a job left `PENDING` — its instance stopped, or the hand-over queue was
+  full — can be failed by old instances and its notification lost. The window is the update itself;
+  operators who cannot accept that can update with old and new instances not overlapping.
 - **Retention.** `DONE` rows used to be kept forever, and notifications would make the table grow
   with every comment. The reaper now deletes up to 1000 `DONE` jobs per tick that finished more than
   `qnop.jobs.retention` ago (`QNOP_JOBS_RETENTION`, default seven days), using the partial index

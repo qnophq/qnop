@@ -21,6 +21,7 @@
 package io.qnop.service.job;
 
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -31,7 +32,12 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class JobPayloadCodec {
 
-  private static final ObjectMapper MAPPER = JsonMapper.builder().build();
+  /**
+   * Ignores fields it does not know (issue #1058): a newer release may add one to a payload, and an
+   * instance of the previous release that runs the job must still read the rest.
+   */
+  private static final ObjectMapper MAPPER =
+      JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
   private JobPayloadCodec() {}
 

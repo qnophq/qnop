@@ -298,4 +298,56 @@ class JobQueuePollerTest {
     verify(jobService).heartbeat(polled);
     verify(jobService).heartbeat(afterCommit);
   }
+
+  @Test
+  @DisplayName("a started instance runs an after-commit job on a thread of its own, then stops")
+  void afterCommitRunsOnThePool() {
+    UUID id = UUID.randomUUID();
+    when(jobService.lease()).thenReturn(Duration.ofMinutes(2));
+    when(jobService.claim(id)).thenReturn(true);
+    poller.start();
+    try {
+      poller.onEnqueued(new JobEnqueued(id));
+
+      verify(jobService, Mockito.timeout(5000)).runOne(id);
+    } finally {
+      poller.stop();
+    }
+    poller.onEnqueued(new JobEnqueued(UUID.randomUUID()));
+    verify(jobService, times(1)).claim(any());
+  }
+
+  @Test
+  @DisplayName("one job's failed lease renewal does not cost the other running jobs theirs")
+  void heartbeatFailureIsIsolated() {
+    UUID polled = UUID.randomUUID();
+    UUID afterCommit = UUID.randomUUID();
+    JobQueuePoller inline = new JobQueuePoller(jobService, 5000, Duration.ofDays(7), true);
+    when(jobService.claimNext()).thenReturn(Optional.of(polled), Optional.empty());
+    when(jobService.claim(afterCommit)).thenReturn(true);
+    when(jobService.heartbeat(any()))
+        .thenAnswer(
+            inv -> {
+              throw new IllegalStateException("connection reset");
+            });
+    Mockito.doAnswer(
+            inv -> {
+              inline.onEnqueued(new JobEnqueued(afterCommit));
+              return null;
+            })
+        .when(jobService)
+        .runOne(polled);
+    Mockito.doAnswer(
+            inv -> {
+              inline.heartbeat();
+              return null;
+            })
+        .when(jobService)
+        .runOne(afterCommit);
+
+    inline.poll();
+
+    verify(jobService).heartbeat(polled);
+    verify(jobService).heartbeat(afterCommit);
+  }
 }

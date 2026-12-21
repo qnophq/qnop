@@ -43,7 +43,7 @@ public interface JobRepositoryCustom {
   Optional<UUID> claimNext(String workerId, Collection<String> types);
 
   /**
-   * Claims one specific job for {@code workerId} if it is still {@code PENDING} and due — the
+   * Claims one specific job for {@code workerId} if it is still {@code PENDING} — the
    * run-after-commit path, which runs a job on the instance that just wrote it (issue #1058). Like
    * {@link #claimNext}, only a job of one of {@code types} is claimed. Returns false when the
    * poller of some instance got there first. Its own short transaction.

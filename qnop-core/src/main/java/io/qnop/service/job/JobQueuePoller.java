@@ -227,13 +227,15 @@ public class JobQueuePoller {
       // Queued hand-overs see `stopping` and return; those jobs stay PENDING for the poller.
       pool.shutdown();
     }
+    // One budget for both, so stopping never takes longer than STOP_WAIT plus the lease thread.
+    long deadline = System.nanoTime() + STOP_WAIT.toNanos();
     if (worker != null) {
       worker.shutdown(); // no interrupt: an interrupted handler would record a bogus failure
-      awaitQuietly(worker, STOP_WAIT);
+      awaitQuietly(worker, remaining(deadline));
       worker = null;
     }
     if (pool != null) {
-      awaitQuietly(pool, STOP_WAIT);
+      awaitQuietly(pool, remaining(deadline));
       afterCommit = null;
     }
     if (leases != null) {
@@ -294,9 +296,14 @@ public class JobQueuePoller {
   /** Extends the lease of every job this instance is running. */
   void heartbeat() {
     for (UUID id : running) {
-      // Re-check: the job may have finished between reading it and the update.
-      if (!jobService.heartbeat(id) && running.contains(id)) {
-        log.warn("Lost the lease of running job {}; another instance may run it again", id);
+      try {
+        // Re-check: the job may have finished between reading it and the update.
+        if (!jobService.heartbeat(id) && running.contains(id)) {
+          log.warn("Lost the lease of running job {}; another instance may run it again", id);
+        }
+      } catch (RuntimeException e) {
+        // One job's failed renewal must not cost the others theirs this round.
+        log.warn("Could not extend the lease of running job {}: {}", id, e.toString());
       }
     }
   }
@@ -343,6 +350,10 @@ public class JobQueuePoller {
       thread.setDaemon(true);
       return thread;
     };
+  }
+
+  private static Duration remaining(long deadlineNanos) {
+    return Duration.ofNanos(Math.max(0, deadlineNanos - System.nanoTime()));
   }
 
   private static void awaitQuietly(ExecutorService executor, Duration wait) {

@@ -149,8 +149,8 @@ public class JobService {
   }
 
   /**
-   * Claims one specific job if it is still pending and due, for the run-after-commit path (issue
-   * #1058). False when another worker already has it, or when this instance has no handler for it.
+   * Claims one specific job if it is still pending, for the run-after-commit path (issue #1058).
+   * False when another worker already has it, or when this instance has no handler for it.
    */
   public boolean claim(UUID id) {
     return repository.claim(id, workerId, handlers.keySet());

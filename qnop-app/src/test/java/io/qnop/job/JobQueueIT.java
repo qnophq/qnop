@@ -339,16 +339,16 @@ class JobQueueIT extends AbstractIntegrationTest {
   }
 
   @Test
-  @DisplayName("a job is claimed by id once, only while due, and only for a known type (#1058)")
+  @DisplayName(
+      "a job is claimed by id once, only for a known type, whatever the clocks say (#1058)")
   void claimByIdIsExclusive() {
     UUID id = jobService.enqueue(TYPE, "{}");
-    UUID later = jobService.enqueue(TYPE, "{}");
-    jdbc.update("UPDATE job SET run_after = now() + interval '1 hour' WHERE id = ?", later);
+    // The instance's clock ahead of the database's: run_after lies in the database's future.
+    jdbc.update("UPDATE job SET run_after = now() + interval '5 seconds' WHERE id = ?", id);
     UUID foreign = jobService.enqueue("a.type.from.a.newer.release", "{}");
 
     assertThat(jobService.claim(id)).isTrue();
     assertThat(jobService.claim(id)).isFalse();
-    assertThat(jobService.claim(later)).isFalse();
     assertThat(jobService.claim(foreign)).isFalse();
     assertThat(jdbc.queryForObject("SELECT locked_by FROM job WHERE id = ?", String.class, id))
         .isEqualTo(jobService.workerId());

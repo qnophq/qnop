@@ -84,6 +84,21 @@ class ReviewEventCodecTest {
   }
 
   @Test
+  @DisplayName("a field added by a newer release is ignored, not a reason to fail the job")
+  void ignoresUnknownFields() {
+    String payload =
+        "{\"kind\":\"version-uploaded\",\"occurredAt\":\"2026-12-21T20:15:30Z\",\"origin\":\"x\","
+            + "\"event\":{\"documentId\":\""
+            + doc
+            + "\",\"actorId\":\""
+            + actor
+            + "\",\"versionNumber\":2,\"addedLater\":true}}";
+
+    assertThat(ReviewEventCodec.decode(payload).event())
+        .isEqualTo(new ReviewEvent.VersionUploaded(doc, actor, 2));
+  }
+
+  @Test
   @DisplayName("an unknown kind fails loudly instead of dropping the notification")
   void rejectsUnknownKind() {
     assertThatThrownBy(

@@ -23,6 +23,7 @@ package io.qnop.service.review;
 import java.time.Instant;
 import java.util.Map;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -42,7 +43,12 @@ public final class ReviewEventCodec {
   /** A stored event with the time it was committed. */
   public record Stored(ReviewEvent event, Instant occurredAt) {}
 
-  private static final ObjectMapper MAPPER = JsonMapper.builder().build();
+  /**
+   * Ignores fields it does not know: a newer release may add one to an event, and an instance of
+   * the previous release that runs the job must still read the rest rather than fail it.
+   */
+  private static final ObjectMapper MAPPER =
+      JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
   private static final Map<String, Class<? extends ReviewEvent>> KINDS =
       Map.of(
