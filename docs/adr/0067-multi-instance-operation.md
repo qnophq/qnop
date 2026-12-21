@@ -99,10 +99,12 @@ The contract, rule by rule. Each rule names the change that put it in place.
     browser may hold the `index.html` of one release while an instance of the other answers its
     request for a lazy chunk, whose content-hashed name exists only in the first release. The
     server answers a missing `/assets/**` file with 404, never with the SPA page, and serves
-    `index.html` uncached (#913); the SPA reloads once when Vite reports the failed import
-    (`vite:preloadError`), which fetches an `index.html` whose chunks match. A second failure
-    within ten seconds is not retried, so a chunk that is really missing cannot loop the page;
-    it takes the normal error path.
+    `index.html` uncached (#913); when Vite reports the failed import (`vite:preloadError`) the
+    SPA reloads, which fetches an `index.html` whose chunks match. The reloaded page can come
+    from the mismatched instance again, so a tab may reload up to three times within thirty
+    seconds; beyond that, while the browser is offline, or without session storage to count in,
+    it does not reload, so a chunk that is really missing cannot loop the page. The error then
+    takes its normal path to the route's error boundary, whose retry reloads the page.
 
 Still to come under #891, among others: graceful shutdown, schema and API compatibility across a
 rolling update, and a CI run with several replicas. Each adds its rule here when it lands.
