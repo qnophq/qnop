@@ -35,10 +35,17 @@ function LoadingFallback() {
  * (issue #331): the Suspense shows the loading placeholder while the chunk loads,
  * and the boundary catches both a chunk that fails to load and any render crash in
  * the loaded page — surfacing a retryable fallback instead of a blank screen.
+ *
+ * Retry reloads the page rather than resetting the boundary: React caches a lazy component's
+ * rejected import, so a reset would only throw the same error again (issue #1063).
  */
+function reloadPage() {
+  window.location.reload();
+}
+
 export function LazyBoundary({ children }: { children: ReactNode }) {
   return (
-    <ErrorBoundary fallback={(_error, reset) => <BoundaryFallback onRetry={reset} />}>
+    <ErrorBoundary fallback={() => <BoundaryFallback onRetry={reloadPage} />}>
       <Suspense fallback={<LoadingFallback />}>{children}</Suspense>
     </ErrorBoundary>
   );

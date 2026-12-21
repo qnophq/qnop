@@ -285,6 +285,8 @@ The proxy is spoken to over plain HTTP (`CONNECT` tunnels for `https://` destina
 2. Back up the database and the bucket.
 3. Bump `QNOP_VERSION` and `docker compose up -d` — Liquibase applies schema migrations forward automatically. Downgrades are not supported; restore from backup instead.
 
+During a **rolling** upgrade, browsers may still hold the page of the release that is going away while the new one answers, or the other way round. When such a page asks for a part of the UI that the answering release does not have, the browser reloads the page by itself, up to three times within thirty seconds per tab, until it lands on a matching instance. It does not reload while it is offline or when the browser blocks session storage. If it still lands on a mismatch, the page shows its error message, and *Retry* there reloads once more; once the rollout is through, that succeeds.
+
 ### Image security updates
 
 The OS packages inside an image (the Temurin base image, and LibreOffice in the `-office` variant) only change when an image is built, that is with a release. qnop's CI therefore scans them (issue #1023, ADR-0040 amendment):

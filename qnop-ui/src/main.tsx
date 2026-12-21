@@ -44,6 +44,10 @@ import { router } from './router';
 import { buildTheme } from './theme/theme';
 import { createEmotionCache } from './theme/emotionCache';
 import { useUiStore } from './stores/uiStore';
+import { installBrowserChunkReloadGuard } from './utils/chunkReload';
+
+// A lazy chunk of another release (rolling update) reloads the page once (issue #1063).
+installBrowserChunkReloadGuard();
 
 // One Emotion cache for the app's lifetime, carrying the page's CSP nonce so the
 // policy allows MUI's <style> elements without 'unsafe-inline' (issue #913).
