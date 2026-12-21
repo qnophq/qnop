@@ -44,3 +44,34 @@ The `issue_comment` trigger is filtered to PR comments only (`github.event.issue
 - **DCO only (no CLA).** Already in force (ADR-0007) and kept — but the DCO certifies origin under the *inbound* license; it grants no sublicensing right, so it cannot support commercial relicensing. CLA and DCO are complementary, not alternatives.
 - **No agreement.** Would force every commercial use to obtain per-contributor permission retroactively — unworkable for open-core.
 - **Self-hosted CLA bot / CLA-assistant.io.** More moving parts and an external service; the GitHub Action keeps enforcement in-repo with no extra hosting.
+
+## Amendment (2026-12-07, #1050): Actions policy for `pull_request_target`
+
+**Context.** Since 2026-12-02 GitHub applies a default policy to public repositories that blocks workflows triggered by `pull_request_target`. From 2026-12-03 on, every CLA run for a PR being opened, closed or updated ended in `startup_failure` ("GitHub restricts `pull_request_target` on public repositories by default"); runs triggered by PR comments (`issue_comment`) kept working. The workflow file itself was unchanged.
+
+**Decision.** Keep `pull_request_target`: the CLA action needs write access to record signatures and set commit statuses on fork PRs, which `pull_request` does not grant. Allow it with a repository-level Actions policy that is as narrow as the settings allow:
+
+- name "Allow pull_request_target for the CLA workflow", enforcement **active**;
+- condition: workflow path `.github/workflows/cla.yml` only;
+- rule `restrict_action_events` with the allowed events `pull_request_target` and `issue_comment` (the two triggers of that file).
+
+No other workflow may use `pull_request_target`; the three hardenings of the security model above still apply unchanged.
+
+**Rejected.** Switching the CLA check to `pull_request`: for fork PRs that trigger gets a read-only `GITHUB_TOKEN` and no secrets, so the action could neither comment, set the commit status nor commit signatures to `cla-signatures`. Splitting it into `pull_request` plus a privileged `workflow_run` follow-up would move the same write access into a second workflow and add an artifact hand-off to secure, without removing the trust boundary.
+
+**Consequences.** This is a second one-time bootstrap step next to the `cla-signatures` branch. The policy lives in the repository settings (Settings → Actions → Policies), not in git, so a recreated or copied repository must set it up again:
+
+```bash
+gh api -X POST -H "X-GitHub-Api-Version: 2026-03-10" \
+  repos/<owner>/<repo>/actions/policies --input - <<'JSON'
+{
+  "name": "Allow pull_request_target for the CLA workflow",
+  "enforcement": "active",
+  "conditions": {"workflow_path": {"include": [".github/workflows/cla.yml"], "exclude": []}},
+  "rules": [{"type": "restrict_action_events",
+             "parameters": {"allowed_events": ["pull_request_target", "issue_comment"]}}]
+}
+JSON
+```
+
+Renaming or moving `cla.yml` requires updating the policy's workflow path in the same change. Verified on 2026-12-07: the next PR events ran the CLA check green.
