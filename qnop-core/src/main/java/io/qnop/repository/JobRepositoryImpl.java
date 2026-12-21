@@ -22,67 +22,131 @@ package io.qnop.repository;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Native-SQL claim/reaper for the job queue (ADR-0033). Spring Data wires this in automatically as
- * the {@code Impl} fragment of {@link JobRepository}.
+ * Native-SQL claim, lease and reaper for the job queue (ADR-0033). Spring Data wires this in
+ * automatically as the {@code Impl} fragment of {@link JobRepository}.
  *
  * <p>Claiming is two steps in one transaction: a {@code SELECT … FOR UPDATE SKIP LOCKED} locks the
- * due rows (a plain select returns their ids reliably, avoiding Hibernate's awkward handling of
- * {@code UPDATE … RETURNING}), then an {@code UPDATE} flips the already-locked rows to {@code
- * RUNNING}. Parallel pollers skip locked rows, so no job is claimed twice.
+ * next due row (a plain select returns its id reliably, avoiding Hibernate's awkward handling of
+ * {@code UPDATE … RETURNING}), then an {@code UPDATE} flips the already-locked row to {@code
+ * RUNNING}. Concurrent workers skip locked rows, so no job is claimed twice.
+ *
+ * <p>The lease (issue #1048) is {@code updated_at}: the claim sets it, the running worker's
+ * heartbeat refreshes it, and the reaper reclaims a {@code RUNNING} job only once it is older than
+ * the lease. Claim and reaper bump {@code version}, so a worker that lost its lease cannot save
+ * over the job with a stale entity either. Every timestamp is the database's {@code now()}.
  */
 public class JobRepositoryImpl implements JobRepositoryCustom {
+
+  /**
+   * A job claimed by a previous release has no owner and no heartbeat; its worker never refreshes
+   * it, so it keeps the previous release's five-minute threshold during a rolling update.
+   */
+  static final long LEGACY_STALE_SECONDS = 300;
+
+  /** A RUNNING job's lease has run out; ownerless ones get the previous release's threshold. */
+  private static final String EXPIRED =
+      """
+      updated_at < now() - make_interval(secs => CASE
+          WHEN locked_by IS NULL THEN GREATEST(:leaseSeconds, :legacySeconds)
+          ELSE :leaseSeconds END)
+      """;
 
   @PersistenceContext private EntityManager entityManager;
 
   @Override
-  public List<UUID> claimDuePending(Instant now, int limit) {
+  public Optional<UUID> claimNext(String workerId) {
     List<?> raw =
         entityManager
             .createNativeQuery(
                 """
                 SELECT id FROM job
-                WHERE status = 'PENDING' AND run_after <= :now
+                WHERE status = 'PENDING' AND run_after <= now()
                 ORDER BY run_after, created_at
-                LIMIT :limit
+                LIMIT 1
                 FOR UPDATE SKIP LOCKED
                 """)
-            .setParameter("now", now)
-            .setParameter("limit", limit)
             .getResultList();
-
-    List<UUID> ids = raw.stream().map(UUID.class::cast).toList();
-    if (ids.isEmpty()) {
-      return List.of();
+    if (raw.isEmpty()) {
+      return Optional.empty();
     }
-
+    UUID id = (UUID) raw.get(0);
     entityManager
         .createNativeQuery(
             """
-            UPDATE job SET status = 'RUNNING', attempts = attempts + 1, updated_at = :now
-            WHERE id IN (:ids)
+            UPDATE job SET status = 'RUNNING', attempts = attempts + 1, locked_by = :workerId,
+                           updated_at = now(), version = version + 1
+            WHERE id = :id
             """)
-        .setParameter("now", now)
-        .setParameter("ids", ids)
+        .setParameter("workerId", workerId)
+        .setParameter("id", id)
         .executeUpdate();
-
-    return ids;
+    return Optional.of(id);
   }
 
   @Override
-  public int reapStaleRunning(Instant staleBefore, Instant now) {
+  @Transactional // its own short transaction: callers hold none while a handler runs (#314)
+  public boolean heartbeat(UUID id, String workerId) {
+    return entityManager
+            .createNativeQuery(
+                """
+                UPDATE job SET updated_at = now()
+                WHERE id = :id AND status = 'RUNNING' AND locked_by = :workerId
+                """)
+            .setParameter("id", id)
+            .setParameter("workerId", workerId)
+            .executeUpdate()
+        == 1;
+  }
+
+  @Override
+  @Transactional // its own short transaction: callers hold none while a handler runs (#314)
+  public boolean completeIfOwned(UUID id, String workerId) {
+    return entityManager
+            .createNativeQuery(
+                """
+                UPDATE job SET status = 'DONE', last_error = NULL, updated_at = now(),
+                               version = version + 1
+                WHERE id = :id AND status = 'RUNNING' AND locked_by = :workerId
+                """)
+            .setParameter("id", id)
+            .setParameter("workerId", workerId)
+            .executeUpdate()
+        == 1;
+  }
+
+  @Override
+  public int reapExpiredLeases(long leaseSeconds) {
     return entityManager
         .createNativeQuery(
             """
-            UPDATE job SET status = 'PENDING', run_after = :now, updated_at = :now
-            WHERE status = 'RUNNING' AND updated_at < :staleBefore
-            """)
-        .setParameter("now", now)
-        .setParameter("staleBefore", staleBefore)
+            UPDATE job SET status = CASE WHEN attempts >= max_attempts THEN 'FAILED'
+                                         ELSE 'PENDING' END,
+                           last_error = CASE WHEN attempts >= max_attempts
+                                             THEN 'Lease expired on the last attempt'
+                                             ELSE last_error END,
+                           locked_by = NULL, run_after = now(),
+                           updated_at = now(), version = version + 1
+            WHERE status = 'RUNNING' AND\s"""
+                + EXPIRED)
+        .setParameter("legacySeconds", LEGACY_STALE_SECONDS)
+        .setParameter("leaseSeconds", leaseSeconds)
         .executeUpdate();
+  }
+
+  @Override
+  public long countExpiredLeases(long leaseSeconds) {
+    Object count =
+        entityManager
+            .createNativeQuery("SELECT count(*) FROM job WHERE status = 'RUNNING' AND " + EXPIRED)
+            .setParameter("legacySeconds", LEGACY_STALE_SECONDS)
+            .setParameter("leaseSeconds", leaseSeconds)
+            .getSingleResult();
+    return ((Number) count).longValue();
   }
 }

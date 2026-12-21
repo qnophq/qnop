@@ -21,9 +21,8 @@
 package io.qnop.service.job;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -31,11 +30,10 @@ import io.qnop.entity.JobStatus;
 import io.qnop.observability.metrics.JobMeters;
 import io.qnop.repository.JobRepository;
 import io.qnop.service.job.JobService.QueueStats;
-import java.time.Instant;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 /** The observability queue-depth snapshot (issue #348). */
 class JobServiceQueueStatsTest {
@@ -43,7 +41,11 @@ class JobServiceQueueStatsTest {
   private final JobRepository repository = mock(JobRepository.class);
   private final JobService service =
       new JobService(
-          repository, mock(JobEnqueuer.class), List.of(), new JobMeters(new SimpleMeterRegistry()));
+          repository,
+          mock(JobEnqueuer.class),
+          List.of(),
+          new JobMeters(new SimpleMeterRegistry()),
+          Duration.ofMinutes(2));
 
   @Test
   @DisplayName("assembles the per-state counts, measuring stale RUNNING against the threshold")
@@ -51,7 +53,7 @@ class JobServiceQueueStatsTest {
     when(repository.countByStatus(JobStatus.PENDING)).thenReturn(4L);
     when(repository.countByStatus(JobStatus.RUNNING)).thenReturn(2L);
     when(repository.countByStatus(JobStatus.FAILED)).thenReturn(1L);
-    when(repository.countByStatusAndUpdatedAtBefore(eq(JobStatus.RUNNING), any())).thenReturn(1L);
+    when(repository.countExpiredLeases(120)).thenReturn(1L);
 
     QueueStats stats = service.queueStats();
 
@@ -59,14 +61,10 @@ class JobServiceQueueStatsTest {
   }
 
   @Test
-  @DisplayName("counts stale RUNNING with a threshold in the past, not the future")
-  void staleThresholdIsInThePast() {
-    ArgumentCaptor<Instant> staleBefore = ArgumentCaptor.forClass(Instant.class);
-    when(repository.countByStatusAndUpdatedAtBefore(eq(JobStatus.RUNNING), staleBefore.capture()))
-        .thenReturn(0L);
-
+  @DisplayName("counts as stale exactly what the reaper would reclaim, with the same lease")
+  void staleUsesTheReapersRule() {
     service.queueStats();
 
-    assertThat(staleBefore.getValue()).isBefore(Instant.now());
+    verify(repository).countExpiredLeases(120);
   }
 }

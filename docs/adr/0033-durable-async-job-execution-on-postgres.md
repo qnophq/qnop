@@ -44,3 +44,47 @@ One refinement to the execution model; it refines, not reverses, the decision ab
 
 - **The job runner no longer holds a transaction across the handler.** The original `runOne` was `@Transactional`, so *handler effects and the `DONE` write committed atomically*. That was tidy but made the extraction handler pin a pooled DB connection for the entire S3 fetch + PDF parse (seconds); under concurrent uploads that exhausts the pool. `runOne` is now **non-transactional**: the handler runs with **no ambient transaction**, does its slow I/O connection-free, and owns the transaction around *its own* writes (the extraction handler's `READY`/`FAILED` writes moved into a small `DocumentExtractionWriter` bean so the `@Transactional` boundary is a real proxy call; the re-anchoring handler's `handle` is now itself `@Transactional`). `DONE` is then marked in a separate short transaction.
 - **The outbox guarantee is unchanged, and safety now rests entirely on idempotency.** The extraction→re-anchor enqueue still shares the `READY` write's transaction (outbox intact). What changes is that handler-effects and `DONE` are no longer one atomic unit — a crash in the gap re-runs the job, and the pre-existing, already-mandatory **idempotency** contract (a replay observing the terminal state is a no-op) covers that window. This trades a strong-but-costly atomicity for a brief connection hold, keeping the durability the data-criticality demands.
+
+## Amendment (2026-12-07, #1048): one worker per instance, with a heartbeat lease
+
+The poller held a cluster-wide ShedLock (`jobQueuePoller`), so one instance ran every job, one
+after another: adding instances added no throughput, and `SKIP LOCKED` never met a competitor.
+Worse, the claim stamped a whole batch of 20 at once, nothing refreshed a running job, and the
+reaper reset every `RUNNING` row older than five minutes — so a batch that took longer was claimed
+again by another instance while the first still ran it.
+
+- **Per-instance workers.** Every instance polls on a thread of its own, without a lock. It claims
+  **one** job at a time (`SELECT … FOR UPDATE SKIP LOCKED LIMIT 1`, then `RUNNING`) and runs it, up
+  to 20 per tick, so instances share the queue and no job sits claimed but not started.
+- **Lease.** The claim records its instance in `job.locked_by` (migration 0047) and sets
+  `updated_at`. While the handler runs, a second thread refreshes `updated_at` every quarter of the
+  lease (`QNOP_JOBS_LEASE`, default two minutes, at least one minute). The reaper — still under ShedLock, as it is one
+  statement for the cluster — returns a `RUNNING` job to `PENDING` only when its lease has run out,
+  that is, when its instance stopped heartbeating.
+- **Ownership.** `DONE` is written only while `locked_by` is still this instance, and a failure is
+  recorded only then. A worker whose lease was lost mid-run logs it and writes nothing over the
+  instance that now runs the job. Losing the lease does not stop the handler, so the two runs can
+  **overlap**: handler idempotency must hold for concurrent runs, not only for a re-run afterwards
+  (the existing handlers write first-writer-wins). Claim and reaper bump the row version.
+- **Exhausted jobs.** A job whose lease expires on its last attempt — its worker died, or the
+  handler threw an `Error` that skipped the bookkeeping — becomes `FAILED` instead of looping
+  through the reaper forever.
+- **Health and metrics.** The `stale` count is the reaper's own predicate on the database clock:
+  exactly the jobs it would reclaim now.
+- **Database clock.** Claim, heartbeat, completion and reaper use `now()`. Enqueue and retry
+  backoff still set `run_after` from the instance's clock; skew only delays such a job by the skew.
+- **Rolling updates.** `locked_by` is additive and nullable. A previous-release reaper reclaims on
+  `updated_at` older than five minutes, which a heartbeating job never is; a previous-release
+  claim leaves `locked_by` empty and never heartbeats; the reaper keeps the old five-minute
+  threshold for such ownerless jobs, so a rolling update does not shorten their tolerance, and a new
+  worker never runs or completes them.
+- **Stopping.** The worker stops claiming when the context starts to close, before the web server
+  drains. On destruction it waits up to 30 seconds for the running job, heartbeating meanwhile, and
+  never interrupts it. A job still running after that — or failing because shutdown pulled the
+  database away — is not recorded as a failed attempt; it is left to its lease.
+- **Rolling-update leftovers.** Two corner cases remain while both releases run and are accepted:
+  a previous-release job held past five minutes is reaped and claimed by a new worker, after which
+  the old worker's failure bookkeeping (it predates the owner check) can overwrite the new run's
+  state; and a previous-release reaper does not clear `locked_by`, so a job it reclaimed and a new
+  worker claims is protected only by the new lease. Both need a job running past the old five-minute
+  threshold during the update window; idempotent handlers keep the outcome correct.

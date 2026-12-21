@@ -84,9 +84,14 @@ The contract, rule by rule. Each rule names the change that put it in place.
    so an instance whose clock runs behind finds it still held. An ArchUnit rule enforces both;
    the one instance-local job is named there (ADR-0029 amendment).
 
-Still to come under #891, among others: the job-queue lease, durable side effects instead of
-in-memory executors, graceful shutdown, schema, job and API compatibility across a rolling update,
-and a CI run with several replicas. Each adds its rule here when it lands.
+9. **Background work is shared by lease, not by a global lock** (#1048). Every instance runs a job
+   worker that claims one job at a time with `SKIP LOCKED`, records itself as the owner and keeps
+   a heartbeat lease while the job runs. Only an expired lease is reclaimed, and only the owner may
+   complete or fail the job (ADR-0033 amendment).
+
+Still to come under #891, among others: durable side effects instead of in-memory executors,
+graceful shutdown, schema, job and API compatibility across a rolling update, and a CI run with
+several replicas. Each adds its rule here when it lands.
 
 ## Consequences
 

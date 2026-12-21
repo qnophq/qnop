@@ -34,7 +34,11 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -145,6 +149,149 @@ class JobQueueIT extends AbstractIntegrationTest {
   }
 
   @Test
+  @DisplayName("a claim records this instance as the owner and bumps the row version (#1048)")
+  void aClaimRecordsTheOwner() {
+    UUID id = jobService.enqueue(TYPE, "{}");
+    long before = jdbc.queryForObject("SELECT version FROM job WHERE id = ?", Long.class, id);
+
+    UUID claimed = jobService.claimNext().orElseThrow();
+
+    assertThat(claimed).isEqualTo(id);
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
+    assertThat(job.getLockedBy()).isEqualTo(jobService.workerId());
+    assertThat(jdbc.queryForObject("SELECT version FROM job WHERE id = ?", Long.class, id))
+        .isGreaterThan(before);
+  }
+
+  @Test
+  @DisplayName("a job whose worker keeps heartbeating is not reaped, however long it runs")
+  void aHeartbeatKeepsTheLease() {
+    UUID id = jobService.enqueue(TYPE, "{}");
+    jobService.claimNext().orElseThrow();
+    // The job has run for ten minutes — twice the old fixed stale threshold.
+    jdbc.update("UPDATE job SET updated_at = now() - interval '10 minutes' WHERE id = ?", id);
+
+    assertThat(jobService.heartbeat(id)).isTrue();
+    poller.reap();
+
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
+    assertThat(job.getLockedBy()).isEqualTo(jobService.workerId());
+  }
+
+  @Test
+  @DisplayName("an expired lease is reaped: back to PENDING with no owner, and no heartbeat after")
+  void anExpiredLeaseIsReaped() {
+    UUID id = jobService.enqueue(TYPE, "{}");
+    jobService.claimNext().orElseThrow();
+    jdbc.update("UPDATE job SET updated_at = now() - interval '10 minutes' WHERE id = ?", id);
+
+    poller.reap();
+
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.PENDING);
+    assertThat(job.getLockedBy()).isNull();
+    assertThat(jobService.heartbeat(id)).as("the lease is gone").isFalse();
+  }
+
+  @Test
+  @DisplayName("a job whose worker died on its last attempt is failed, not reaped forever")
+  void anExhaustedExpiredJobFails() {
+    UUID id = insertRunningJob(Instant.now().minus(10, ChronoUnit.MINUTES));
+    jdbc.update("UPDATE job SET attempts = max_attempts WHERE id = ?", id);
+
+    poller.reap();
+
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+    assertThat(job.getLastError()).contains("last attempt");
+  }
+
+  @Test
+  @DisplayName("the stale count is what the reaper would reclaim")
+  void staleCountMatchesTheReaper() {
+    insertRunningJob(Instant.now().minus(3, ChronoUnit.MINUTES)); // ownerless: not yet
+    UUID owned = jobService.enqueue(TYPE, "{}");
+    jobService.claimNext().orElseThrow();
+    jdbc.update("UPDATE job SET updated_at = now() - interval '3 minutes' WHERE id = ?", owned);
+
+    assertThat(jobService.queueStats().staleRunning()).isEqualTo(1);
+    assertThat(jobService.reapStale()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("a job a previous release claimed (no owner) keeps the old five-minute tolerance")
+  void anOwnerlessJobKeepsTheLegacyThreshold() {
+    UUID threeMinutes = insertRunningJob(Instant.now().minus(3, ChronoUnit.MINUTES));
+    UUID sixMinutes = insertRunningJob(Instant.now().minus(6, ChronoUnit.MINUTES));
+
+    poller.reap();
+
+    assertThat(jobRepository.findById(threeMinutes).orElseThrow().getStatus())
+        .isEqualTo(JobStatus.RUNNING);
+    assertThat(jobRepository.findById(sixMinutes).orElseThrow().getStatus())
+        .isEqualTo(JobStatus.PENDING);
+  }
+
+  @Test
+  @DisplayName("a worker that lost its lease mid-run does not mark the new owner's job DONE")
+  void aLostLeaseDoesNotComplete() {
+    UUID id = jobService.enqueue(TYPE, "{}");
+    // While the handler runs, the job is reaped and claimed by another instance.
+    handler.during = () -> takeOver(id);
+
+    poller.poll();
+
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
+    assertThat(job.getLockedBy()).isEqualTo("another-instance");
+  }
+
+  @Test
+  @DisplayName("a worker that lost its lease mid-run records no failure on the new owner's job")
+  void aLostLeaseRecordsNoFailure() {
+    UUID id = jobService.enqueue(TYPE, "{}");
+    handler.failFirstN = 1;
+    handler.during = () -> takeOver(id);
+
+    poller.poll();
+
+    Job job = jobRepository.findById(id).orElseThrow();
+    assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
+    assertThat(job.getLockedBy()).isEqualTo("another-instance");
+    assertThat(job.getLastError()).isNull();
+  }
+
+  @Test
+  @DisplayName("two workers claiming at the same moment get different jobs")
+  void concurrentWorkersClaimDifferentJobs() throws Exception {
+    UUID first = jobService.enqueue(TYPE, "{}");
+    UUID second = jobService.enqueue(TYPE, "{}");
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+    CountDownLatch aClaimed = new CountDownLatch(1);
+    CountDownLatch bDone = new CountDownLatch(1);
+
+    // Worker A claims and keeps its transaction (and row lock) open until B has claimed.
+    CompletableFuture<UUID> a =
+        CompletableFuture.supplyAsync(
+            () ->
+                tx.execute(
+                    status -> {
+                      UUID id = jobRepository.claimNext("worker-a").orElseThrow();
+                      aClaimed.countDown();
+                      await(bDone);
+                      return id;
+                    }));
+    await(aClaimed);
+    UUID b = tx.execute(status -> jobRepository.claimNext("worker-b").orElseThrow());
+    bDone.countDown();
+
+    assertThat(a.get(30, TimeUnit.SECONDS)).isNotEqualTo(b);
+    assertThat(Set.of(a.get(), b)).containsExactlyInAnyOrder(first, second);
+  }
+
+  @Test
   @DisplayName("enqueue is transactional with the caller (outbox): a rollback drops the job")
   void enqueueRollsBackWithCaller() {
     TransactionTemplate tx = new TransactionTemplate(txManager);
@@ -194,6 +341,23 @@ class JobQueueIT extends AbstractIntegrationTest {
     return id;
   }
 
+  /** Another instance's reaper and worker taking the job over: owner changes, version moves on. */
+  private void takeOver(UUID id) {
+    jdbc.update(
+        "UPDATE job SET locked_by = 'another-instance', version = version + 1 WHERE id = ?", id);
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      if (!latch.await(30, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("timed out waiting for the other worker");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
   private UUID insertRunningJob(Instant updatedAt) {
     UUID id = UUID.randomUUID();
     jdbc.update(
@@ -211,6 +375,7 @@ class JobQueueIT extends AbstractIntegrationTest {
   static class TestJobHandler implements JobHandler {
     final AtomicInteger invocations = new AtomicInteger();
     volatile int failFirstN = 0;
+    volatile Runnable during = () -> {};
 
     @Override
     public String type() {
@@ -220,6 +385,7 @@ class JobQueueIT extends AbstractIntegrationTest {
     @Override
     public void handle(String payload) {
       int n = invocations.incrementAndGet();
+      during.run();
       if (n <= failFirstN) {
         throw new IllegalStateException("boom on attempt " + n);
       }
@@ -228,6 +394,7 @@ class JobQueueIT extends AbstractIntegrationTest {
     void reset() {
       invocations.set(0);
       failFirstN = 0;
+      during = () -> {};
     }
   }
 
