@@ -80,7 +80,7 @@ Kubernetes: `>=1.29.0-0`
 | metrics.serviceMonitor.enabled | bool | `false` | Create a Prometheus Operator ServiceMonitor. Needs `management.port` or `metrics.scrapeTokenSecret`. |
 | metrics.serviceMonitor.interval | string | `"30s"` |  |
 | metrics.serviceMonitor.labels | object | `{}` |  |
-| minio | object | `{"enabled":true,"existingSecret":"","image":{"pullPolicy":"IfNotPresent","repository":"cgr.dev/chainguard/minio","tag":"latest@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec"},"persistence":{"size":"20Gi","storageClass":""},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}}` | EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an operator-run store in production and set `objectStorage.*`. |
+| minio | object | a MinIO pod; image pinned by digest (see `values.yaml`) | EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an operator-run store in production and set `objectStorage.*`. |
 | minio.existingSecret | string | `""` | Existing Secret with the bundled MinIO's root credentials (keys `access-key`, `secret-key`). Empty = generated once and kept. Required under `helm template` renderers. |
 | multiInstance.acknowledged | bool | `false` | Running more than one replica is not yet supported: some items of issue #891 — a safe concurrent first start, the job-queue lease, rolling-update compatibility — are still open. The chart refuses `replicaCount > 1` or an enabled autoscaler until you set this to true, stating that you have read #891 and accept those limits. |
 | nameOverride | string | `""` | Overrides the chart name in resource names. |
@@ -111,7 +111,7 @@ Kubernetes: `>=1.29.0-0`
 | podSecurityContext.runAsNonRoot | bool | `true` |  |
 | podSecurityContext.runAsUser | int | `999` | The image's `qnop` user. |
 | podSecurityContext.seccompProfile.type | string | `"RuntimeDefault"` |  |
-| postgresql | object | `{"enabled":true,"existingSecret":"","image":{"pullPolicy":"IfNotPresent","repository":"docker.io/library/postgres","tag":"18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a"},"persistence":{"size":"8Gi","storageClass":""},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}}` | EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`. |
+| postgresql | object | a PostgreSQL 18 pod; image pinned by digest (see `values.yaml`) | EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`. |
 | postgresql.existingSecret | string | `""` | Existing Secret with the bundled database's password (key `password`). Empty = generated once and kept. Required under Argo CD and other `helm template` renderers. |
 | preStopSleepSeconds | int | `10` | Seconds the pod sleeps in preStop so the endpoint is removed from the Service before Tomcat stops accepting connections. |
 | priorityClassName | string | `""` |  |

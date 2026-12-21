@@ -316,6 +316,7 @@ networkPolicy:
 
 # -- EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or
 # operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`.
+# @default -- a PostgreSQL 18 pod; image pinned by digest (see `values.yaml`)
 postgresql:
   enabled: true
   # -- Existing Secret with the bundled database's password (key `password`). Empty = generated
@@ -337,6 +338,7 @@ postgresql:
 
 # -- EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an
 # operator-run store in production and set `objectStorage.*`.
+# @default -- a MinIO pod; image pinned by digest (see `values.yaml`)
 minio:
   enabled: true
   # -- Existing Secret with the bundled MinIO's root credentials (keys `access-key`,
