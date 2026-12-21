@@ -80,8 +80,15 @@ Kubernetes: `>=1.29.0-0`
 | metrics.serviceMonitor.enabled | bool | `false` | Create a Prometheus Operator ServiceMonitor. Needs `management.port` or `metrics.scrapeTokenSecret`. |
 | metrics.serviceMonitor.interval | string | `"30s"` |  |
 | metrics.serviceMonitor.labels | object | `{}` |  |
-| minio | object | a MinIO pod; image pinned by digest (see `values.yaml`) | EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an operator-run store in production and set `objectStorage.*`. |
+| minio | object | one MinIO pod; the individual settings are listed below | EVALUATION ONLY: a single MinIO pod with a PersistentVolumeClaim. Use a managed S3 or an operator-run store in production and set `objectStorage.*`. |
+| minio.enabled | bool | `true` | Deploy the bundled MinIO pod. |
 | minio.existingSecret | string | `""` | Existing Secret with the bundled MinIO's root credentials (keys `access-key`, `secret-key`). Empty = generated once and kept. Required under `helm template` renderers. |
+| minio.image.pullPolicy | string | `"IfNotPresent"` | Image pull policy. |
+| minio.image.repository | string | `"cgr.dev/chainguard/minio"` | MinIO image repository. |
+| minio.image.tag | string | `latest@sha256:…` (see `values.yaml`) | MinIO image tag, pinned by digest and kept current by Renovate. |
+| minio.persistence.size | string | `"20Gi"` | Size of the MinIO PersistentVolumeClaim. |
+| minio.persistence.storageClass | string | `""` | StorageClass of the PersistentVolumeClaim; empty uses the cluster default. |
+| minio.resources | object | `{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}` | Resource requests and limits of the MinIO container. |
 | multiInstance.acknowledged | bool | `false` | Running more than one replica is not yet supported: some items of issue #891 — a safe concurrent first start, the job-queue lease, rolling-update compatibility — are still open. The chart refuses `replicaCount > 1` or an enabled autoscaler until you set this to true, stating that you have read #891 and accept those limits. |
 | nameOverride | string | `""` | Overrides the chart name in resource names. |
 | networkPolicy.egress.extraTo | list | `[]` |  |
@@ -111,8 +118,15 @@ Kubernetes: `>=1.29.0-0`
 | podSecurityContext.runAsNonRoot | bool | `true` |  |
 | podSecurityContext.runAsUser | int | `999` | The image's `qnop` user. |
 | podSecurityContext.seccompProfile.type | string | `"RuntimeDefault"` |  |
-| postgresql | object | a PostgreSQL 18 pod; image pinned by digest (see `values.yaml`) | EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`. |
+| postgresql | object | one PostgreSQL pod; the individual settings are listed below | EVALUATION ONLY: a single PostgreSQL pod with a PersistentVolumeClaim. Use a managed or operator-run PostgreSQL (e.g. CloudNativePG) in production and set `database.*`. |
+| postgresql.enabled | bool | `true` | Deploy the bundled PostgreSQL pod. |
 | postgresql.existingSecret | string | `""` | Existing Secret with the bundled database's password (key `password`). Empty = generated once and kept. Required under Argo CD and other `helm template` renderers. |
+| postgresql.image.pullPolicy | string | `"IfNotPresent"` | Image pull policy. |
+| postgresql.image.repository | string | `"docker.io/library/postgres"` | PostgreSQL image repository. |
+| postgresql.image.tag | string | `18@sha256:…` (see `values.yaml`) | PostgreSQL image tag, pinned by digest and kept current by Renovate. |
+| postgresql.persistence.size | string | `"8Gi"` | Size of the PostgreSQL PersistentVolumeClaim. |
+| postgresql.persistence.storageClass | string | `""` | StorageClass of the PersistentVolumeClaim; empty uses the cluster default. |
+| postgresql.resources | object | `{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}` | Resource requests and limits of the PostgreSQL container. |
 | preStopSleepSeconds | int | `10` | Seconds the pod sleeps in preStop so the endpoint is removed from the Service before Tomcat stops accepting connections. |
 | priorityClassName | string | `""` |  |
 | probes.liveness.failureThreshold | int | `4` |  |
