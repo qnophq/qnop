@@ -358,7 +358,7 @@ minio:
     repository: cgr.dev/chainguard/minio
     # -- MinIO image tag, pinned by digest and kept current by Renovate.
     # @default -- `latest@sha256:…` (see `values.yaml`)
-    tag: "latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904"
+    tag: "latest@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7"
     # -- Image pull policy.
     pullPolicy: IfNotPresent
   persistence:
