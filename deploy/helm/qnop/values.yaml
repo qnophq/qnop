@@ -328,7 +328,7 @@ postgresql:
     repository: docker.io/library/postgres
     # -- PostgreSQL image tag, pinned by digest and kept current by Renovate.
     # @default -- `18@sha256:…` (see `values.yaml`)
-    tag: "18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a"
+    tag: "18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc"
     # -- Image pull policy.
     pullPolicy: IfNotPresent
   persistence:
